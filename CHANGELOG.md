@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A capture signal already in 1080p29.97 when capture starts is now reported correctly. The driver only signals a format change when the input differs from the mode capture starts in, so for that one format `get_detected_format()` and the captured frame's mode kept the defaults (1080p25). A new loopback test in `tests/test_loopback.py` checks the detected mode for both the startup mode and a format change.
 - HDR Static Metadata is now signalled **only for PQ**. Previously every EOTF advertised HDR metadata and answered the mastering-display keys (display primaries, white point, mastering luminance, MaxCLL, MaxFALL), so SDR and HLG signals could carry mastering-display values — most visibly an SDR signal over HDMI arriving with stale or default primaries. Now SDR signals the matrix only, HLG signals EOTF + matrix with no mastering metadata, and PQ carries the full set as before; EOTF and matrix signalling are unchanged. A regression test asserts SDR signals carry no HDR static metadata.
 
+### Removed
+- Support for Python 3.8 and 3.9, both past end of life. The minimum is now Python 3.10, and wheels and CI cover 3.10–3.14. CI could no longer run them on Linux, where the current GitHub runner image has no 3.8 or 3.9 builds.
+
 ## [0.18.0b1] - 2026-05-28
 
 ### Added
