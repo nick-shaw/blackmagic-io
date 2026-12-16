@@ -15,6 +15,7 @@ import pytest
 from blackmagic_io import create_test_pattern
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
+from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, decode_ycbcr
 
 
 pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
@@ -22,6 +23,7 @@ pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
 
 DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
 CAPTURE_TIMEOUT_MS = 10000
+YCBCR_FORMATS = (decklink_io.PixelFormat.YUV8, decklink_io.PixelFormat.YUV10)
 
 # (pixel_format, format_name)
 PIXEL_FORMATS = [
@@ -195,25 +197,28 @@ def test_pixel_format_loopback(decklink_devices, pixel_format, format_name):
             )
 
             rgb_captured = _captured_to_rgb_float(captured)
-            diff = np.abs(rgb_pattern - rgb_captured)
+
+            # 4:2:2 formats are compared against the sent frame decoded in
+            # software, so they must reproduce every code value (see
+            # _ycbcr_reference). 4:4:4 R'G'B' formats are compared against the
+            # source pattern, within their quantisation error.
+            if pixel_format in YCBCR_FORMATS:
+                expected = decode_ycbcr(frame_data, pixel_format, width, height,
+                                        decklink_io.Matrix.Rec709)
+                accept_mean = accept_max = YCBCR_LOOPBACK_TOLERANCE
+            else:
+                expected = rgb_pattern
+                accept_mean, accept_max = 0.01, 0.05
+
+            diff = np.abs(expected - rgb_captured)
             mean_error = float(np.mean(diff))
             max_error = float(np.max(diff))
 
-            # Tolerances vary by chroma-subsampling / bit depth. 4:2:2 formats
-            # have small unavoidable errors from chroma subsampling; RGB formats
-            # round-trip with near-zero error given proper rounding.
-            if captured.format == decklink_io.PixelFormat.YUV8:
-                accept_mean, accept_max = 0.03, 0.20
-            elif captured.format == decklink_io.PixelFormat.YUV10:
-                accept_mean, accept_max = 0.02, 0.15
-            else:
-                accept_mean, accept_max = 0.01, 0.05
-
             assert mean_error < accept_mean, (
-                f"{format_name}: mean error {mean_error:.4f} exceeds {accept_mean}"
+                f"{format_name}: mean error {mean_error:.6f} exceeds {accept_mean}"
             )
             assert max_error < accept_max, (
-                f"{format_name}: max error {max_error:.4f} exceeds {accept_max}"
+                f"{format_name}: max error {max_error:.6f} exceeds {accept_max}"
             )
         finally:
             input_device.stop_capture()

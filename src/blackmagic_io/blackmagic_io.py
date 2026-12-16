@@ -56,6 +56,20 @@ class Matrix(Enum):
     Rec2020 = _decklink.Matrix.Rec2020
 
 
+class ChromaFilter(Enum):
+    """Filter used to reduce R'G'B' chroma to 4:2:2 for Y'CbCr output.
+
+    Every filter except Box is co-sited with the even pixel of each pair, as
+    BT.709 and BT.2020 receivers expect. Point and LeGall53 are the exact
+    inverse of the library's capture-side chroma interpolation, so a frame
+    captured and re-output through either keeps the same chroma samples.
+    """
+    Box = _decklink.ChromaFilter.Box            # [1 1]/2, centred between the pair (half a pixel right of co-sited)
+    Triangle = _decklink.ChromaFilter.Triangle  # [1 2 1]/4 (default)
+    LeGall53 = _decklink.ChromaFilter.LeGall53  # [-1 2 6 2 -1]/8
+    Point = _decklink.ChromaFilter.Point        # the even pixel's chroma, unfiltered
+
+
 class Gamut(Enum):
     """HDR static-metadata colorimetry-bundle identifier (display primaries,
     white point). Conveyed via the HDR Static Metadata InfoFrame; only
@@ -236,6 +250,7 @@ class BlackmagicOutput:
         self._current_matrix = Matrix.Rec709
         self._current_input_narrow_range = False
         self._current_output_narrow_range: Optional[bool] = None
+        self._current_chroma_filter = ChromaFilter.Triangle
 
     def initialize(self, device_index: int = 0) -> bool:
         """
@@ -305,7 +320,8 @@ class BlackmagicOutput:
                            matrix: Optional[Matrix] = None,
                            hdr_metadata: Optional[dict] = None,
                            input_narrow_range: bool = False,
-                           output_narrow_range: Optional[bool] = None) -> bool:
+                           output_narrow_range: Optional[bool] = None,
+                           chroma_filter: ChromaFilter = ChromaFilter.Triangle) -> bool:
         """
         Display a static frame continuously.
 
@@ -351,6 +367,9 @@ class BlackmagicOutput:
                                - RGB10: If True (default), 64-940. If False, full range 0-1023.
                                - RGB12: If True, 256-3760. If False (default), full range 0-4095.
                                Default: None — each format applies its own default above.
+            chroma_filter: Filter used to subsample chroma to 4:2:2 for YUV8 / YUV10
+                         output (see ChromaFilter). Ignored for BGRA / RGB10 / RGB12.
+                         Default: ChromaFilter.Triangle
 
         Returns:
             True if successful, False otherwise
@@ -373,6 +392,7 @@ class BlackmagicOutput:
         self._current_matrix = matrix
         self._current_input_narrow_range = input_narrow_range
         self._current_output_narrow_range = None if pixel_format == PixelFormat.BGRA else output_narrow_range
+        self._current_chroma_filter = chroma_filter
 
         self._device.set_matrix(matrix.value)
 
@@ -400,7 +420,8 @@ class BlackmagicOutput:
                 return False
             self._current_settings = settings
 
-        processed_frame = self._prepare_frame_data(frame_data, pixel_format, matrix, input_narrow_range, output_narrow_range)
+        processed_frame = self._prepare_frame_data(frame_data, pixel_format, matrix, input_narrow_range,
+                                                   output_narrow_range, chroma_filter)
 
         if not self._device.set_frame_data(processed_frame):
             return False
@@ -419,7 +440,8 @@ class BlackmagicOutput:
                           input_narrow_range: bool = False,
                           output_narrow_range: Optional[bool] = None,
                           patch: Optional[Tuple[float, float, float, float]] = None,
-                          background_color: Optional[Tuple] = None) -> bool:
+                          background_color: Optional[Tuple] = None,
+                          chroma_filter: ChromaFilter = ChromaFilter.Triangle) -> bool:
         """
         Display a solid colour frame continuously.
 
@@ -462,6 +484,9 @@ class BlackmagicOutput:
             background_color: R'G'B' tuple for background when using patch parameter.
                             Uses same format as color parameter (integer 0-1023 or float 0.0-1.0).
                             If None, defaults to black. Default: None
+            chroma_filter: Filter used to subsample chroma to 4:2:2 for YUV8 / YUV10
+                         output, which affects only the patch edges (see ChromaFilter).
+                         Default: ChromaFilter.Triangle
 
         Returns:
             True if successful, False otherwise
@@ -528,13 +553,13 @@ class BlackmagicOutput:
             frame_data[top:bottom, left:right] = patch_color
 
         return self.display_static_frame(frame_data, display_mode, pixel_format, matrix, hdr_metadata,
-                                       input_narrow_range, output_narrow_range)
+                                       input_narrow_range, output_narrow_range, chroma_filter)
 
     def update_frame(self, frame_data: np.ndarray) -> bool:
         """
         Update the currently displayed frame with new data.
 
-        The pixel format, matrix, and range parameters from the most recent
+        The pixel format, matrix, range, and chroma filter parameters from the most recent
         ``display_static_frame()`` call are reused. The new array must
         match the original's height and width, and use a dtype that is
         valid for the configured pixel format (see ``display_static_frame``
@@ -564,7 +589,8 @@ class BlackmagicOutput:
             raise RuntimeError(f"Unsupported pixel format in current settings: {self._current_settings.format}")
 
         processed_frame = self._prepare_frame_data(frame_data, pixel_format, self._current_matrix,
-                                                  self._current_input_narrow_range, self._current_output_narrow_range)
+                                                  self._current_input_narrow_range, self._current_output_narrow_range,
+                                                  self._current_chroma_filter)
 
         if not self._device.set_frame_data(processed_frame):
             return False
@@ -596,7 +622,8 @@ class BlackmagicOutput:
                           pixel_format: PixelFormat,
                           matrix: Matrix = Matrix.Rec709,
                           input_narrow_range: bool = False,
-                          output_narrow_range: Optional[bool] = None) -> np.ndarray:
+                          output_narrow_range: Optional[bool] = None,
+                          chroma_filter: ChromaFilter = ChromaFilter.Triangle) -> np.ndarray:
         """
         Prepare frame data for output, converting format if necessary.
 
@@ -608,6 +635,7 @@ class BlackmagicOutput:
             output_narrow_range: Whether to output narrow range values. ``None``
                 resolves to the per-format default (True for YUV8/YUV10/RGB10,
                 False for RGB12). Ignored for BGRA with a warning.
+            chroma_filter: 4:2:2 chroma subsampling filter (only used for YUV8/YUV10)
 
         Returns:
             Processed frame data ready for output
@@ -679,13 +707,15 @@ class BlackmagicOutput:
 
             if frame_data.dtype == np.uint8:
                 return _decklink.rgb_uint8_to_yuv8(frame_data, settings.width, settings.height,
-                                                   internal_matrix, input_narrow_range, output_narrow_range)
+                                                   internal_matrix, input_narrow_range, output_narrow_range,
+                                                   chroma_filter.value)
             elif frame_data.dtype == np.uint16:
                 return _decklink.rgb_uint16_to_yuv8(frame_data, settings.width, settings.height,
-                                                    internal_matrix, input_narrow_range, output_narrow_range)
+                                                    internal_matrix, input_narrow_range, output_narrow_range,
+                                                    chroma_filter.value)
             elif frame_data.dtype in (np.float32, np.float64):
                 return _decklink.rgb_float_to_yuv8(frame_data.astype(np.float32), settings.width, settings.height,
-                                                   internal_matrix, output_narrow_range)
+                                                   internal_matrix, output_narrow_range, chroma_filter.value)
             else:
                 raise ValueError("For YUV8 format, frame data must be uint8, uint16 or float dtype")
 
@@ -700,10 +730,11 @@ class BlackmagicOutput:
 
             if frame_data.dtype == np.uint16:
                 return _decklink.rgb_uint16_to_yuv10(frame_data, settings.width, settings.height,
-                                                     internal_matrix, input_narrow_range, output_narrow_range)
+                                                     internal_matrix, input_narrow_range, output_narrow_range,
+                                                     chroma_filter.value)
             elif frame_data.dtype in (np.float32, np.float64):
                 return _decklink.rgb_float_to_yuv10(frame_data.astype(np.float32), settings.width, settings.height,
-                                                    internal_matrix, output_narrow_range)
+                                                    internal_matrix, output_narrow_range, chroma_filter.value)
             else:
                 raise ValueError("For YUV10 format, frame data must be uint16 or float dtype")
 

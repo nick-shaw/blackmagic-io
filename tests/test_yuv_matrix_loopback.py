@@ -35,29 +35,13 @@ pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
 
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
+from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, ycbcr_round_trip
 CAPTURE_TIMEOUT_MS = 10000
 
-# (label, display_mode, pixel_format, matrix, expected_matrix_name,
-#  mean_tol, max_tol)
+# (label, display_mode, pixel_format, matrix, expected_matrix_name)
 CASES = [
-    (
-        "Rec601_NTSC_YUV8",
-        DisplayMode.NTSC,
-        PixelFormat.YUV8,
-        Matrix.Rec601,
-        "Rec601",
-        0.04,   # SD chroma subsampling is coarser, allow a touch more
-        0.25,
-    ),
-    (
-        "Rec2020_1080p25_YUV10",
-        DisplayMode.HD1080p25,
-        PixelFormat.YUV10,
-        Matrix.Rec2020,
-        "Rec2020",
-        0.02,
-        0.15,
-    ),
+    ("Rec601_NTSC_YUV8", DisplayMode.NTSC, PixelFormat.YUV8, Matrix.Rec601, "Rec601"),
+    ("Rec2020_1080p25_YUV10", DisplayMode.HD1080p25, PixelFormat.YUV10, Matrix.Rec2020, "Rec2020"),
 ]
 
 
@@ -70,16 +54,17 @@ def output_device():
 
 
 @pytest.mark.parametrize(
-    "label,display_mode,pixel_format,matrix,expected_matrix,mean_tol,max_tol",
+    "label,display_mode,pixel_format,matrix,expected_matrix",
     CASES,
     ids=[c[0] for c in CASES],
 )
 def test_yuv_matrix_loopback(
-    output_device, label, display_mode, pixel_format, matrix,
-    expected_matrix, mean_tol, max_tol,
+    output_device, label, display_mode, pixel_format, matrix, expected_matrix,
 ):
-    """Float RGB → Y'CbCr (matrix) → SDI → Y'CbCr → float RGB round-trips, and
-    the captured frame is tagged with the matching Matrix enum."""
+    """Float RGB → Y'CbCr (matrix) → SDI → Y'CbCr → float RGB matches the same round
+    trip done in software, and the captured frame is tagged with the matching
+    Matrix enum. The software reference uses the intended matrix, so decoding
+    the capture with a wrong tag also fails the comparison."""
     if not output_device.is_pixel_format_supported(display_mode, pixel_format):
         pytest.skip(f"{display_mode.name} + {pixel_format.name} not supported by this device")
 
@@ -117,13 +102,8 @@ def test_yuv_matrix_loopback(
             f"{label}: captured shape {captured.shape} != source {rgb_pattern.shape}"
         )
 
-        diff = np.abs(rgb_pattern - captured)
-        mean_err = float(np.mean(diff))
-        max_err = float(np.max(diff))
-
-        assert mean_err < mean_tol, (
-            f"{label}: mean error {mean_err:.4f} exceeds {mean_tol}"
-        )
-        assert max_err < max_tol, (
-            f"{label}: max error {max_err:.4f} exceeds {max_tol}"
+        expected = ycbcr_round_trip(rgb_pattern, pixel_format, matrix)
+        max_err = float(np.max(np.abs(expected - captured)))
+        assert max_err < YCBCR_LOOPBACK_TOLERANCE, (
+            f"{label}: max error {max_err:.6f} against the software round trip"
         )

@@ -16,8 +16,11 @@ conversion is expected to:
    assumption the library now relies on).
 
 If both hold, the captured BGRA should match the source RGB pattern scaled
-to 8-bit full range, within a tolerance that accounts for chroma
-subsampling, matrix-conversion rounding, and 8-bit quantisation.
+to 8-bit full range, within a tolerance that accounts for matrix-conversion
+rounding and 8-bit quantisation. Only pixels away from the bar edges are
+compared: the chroma there depends on the library's 4:2:2 subsampling filter
+and on the SDK's (undocumented) reconstruction filter, neither of which is
+what this test checks.
 
 Run in isolation or before any test that puts the SDK into Y'CbCr lock-in
 mode (see README HDMI Input Notes about mid-stream protocol switches).
@@ -34,12 +37,14 @@ from blackmagic_io import BlackmagicInput, PixelFormat, create_test_pattern
 pytestmark = [pytest.mark.hardware, pytest.mark.hdmi, pytest.mark.loopback]
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
+from _ycbcr_reference import away_from_horizontal_edges
 DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
 
-# 4:2:2 chroma subsampling + matrix conversion + 8-bit quantisation. Bar
-# boundaries account for most of the error; bar interiors are typically
-# within ±1.
+# Matrix conversion + 8-bit quantisation; bar interiors are typically within ±1.
 PIXEL_TOLERANCE = 3
+# Pixels this close to a bar edge are excluded; generous enough for any
+# plausible 4:2:2 subsampling and reconstruction filter pair.
+EDGE_MARGIN = 8
 
 
 def _build_yuv10_frame(settings, matrix):
@@ -100,7 +105,8 @@ def test_bgra_from_ycbcr_source(matrix, name):
             assert captured is not None, \
                 "capture_frame_as_uint8 returned None"
 
-            diff = np.abs(captured.astype(int) - expected_rgb_uint8.astype(int))
+            interior = away_from_horizontal_edges(expected_rgb_uint8, EDGE_MARGIN)
+            diff = np.abs(captured.astype(int) - expected_rgb_uint8.astype(int))[interior]
             max_diff = int(diff.max())
             mean_diff = float(diff.mean())
 

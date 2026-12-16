@@ -30,17 +30,14 @@ pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
 
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
+from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, ycbcr_round_trip
 DISPLAY_MODE = DisplayMode.HD1080p25
 CAPTURE_TIMEOUT_MS = 10000
 
 
-# (label, pixel_format, mean_tolerance, max_tolerance)
-# Tolerances mirror the YUV cases in test_loopback.py — chroma subsampling
-# and matrix-rounding float error dominate; bar boundaries account for
-# most of the max error.
 CASES = [
-    ("YUV8",  PixelFormat.YUV8,  0.03, 0.20),
-    ("YUV10", PixelFormat.YUV10, 0.02, 0.15),
+    ("YUV8",  PixelFormat.YUV8),
+    ("YUV10", PixelFormat.YUV10),
 ]
 
 
@@ -53,12 +50,13 @@ def output_device():
 
 
 @pytest.mark.parametrize(
-    "label,pixel_format,mean_tol,max_tol",
+    "label,pixel_format",
     CASES,
     ids=[c[0] for c in CASES],
 )
-def test_float_rgb_to_yuv_loopback(output_device, label, pixel_format, mean_tol, max_tol):
-    """Float RGB → Y'CbCr (encode) → SDI → Y'CbCr → float RGB (decode) round-trips."""
+def test_float_rgb_to_yuv_loopback(output_device, label, pixel_format):
+    """Float RGB → Y'CbCr (encode) → SDI → Y'CbCr → float RGB (decode) matches the same
+    round trip done in software, i.e. the loopback preserves every code value."""
     settings = output_device._device.get_video_settings(DISPLAY_MODE.value)
     width, height = settings.width, settings.height
 
@@ -86,13 +84,8 @@ def test_float_rgb_to_yuv_loopback(output_device, label, pixel_format, mean_tol,
             f"{label}: captured shape {captured.shape} != source {rgb_pattern.shape}"
         )
 
-        diff = np.abs(rgb_pattern - captured)
-        mean_err = float(np.mean(diff))
-        max_err = float(np.max(diff))
-
-        assert mean_err < mean_tol, (
-            f"{label}: mean error {mean_err:.4f} exceeds {mean_tol}"
-        )
-        assert max_err < max_tol, (
-            f"{label}: max error {max_err:.4f} exceeds {max_tol}"
+        expected = ycbcr_round_trip(rgb_pattern, pixel_format, Matrix.Rec709)
+        max_err = float(np.max(np.abs(expected - captured)))
+        assert max_err < YCBCR_LOOPBACK_TOLERANCE, (
+            f"{label}: max error {max_err:.6f} against the software round trip"
         )

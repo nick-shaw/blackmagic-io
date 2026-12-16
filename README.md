@@ -29,7 +29,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full rationale and rename mapping.
 - **Solid Colour Output**: Display solid colours for testing and calibration
 - **Dynamic Updates**: Update currently displayed frame
 - **Multiple Resolutions**: Support for all display modes supported by your DeckLink device (SD, HD, 2K, 4K, 8K, and PC modes)
-- **8 and 10-bit Y'CbCr 4:2:2 output** (`PixelFormat.YUV8`, `PixelFormat.YUV10`; 10-bit is the default for uint16/float input)
+- **8 and 10-bit Y'CbCr 4:2:2 output** (`PixelFormat.YUV8`, `PixelFormat.YUV10`; 10-bit is the default for uint16/float input), with co-sited chroma and a selectable subsampling filter (see [4:2:2 Chroma](#422-chroma))
 - **8, 10 and 12-bit R'G'B' 4:4:4 output** (`PixelFormat.BGRA`, `PixelFormat.RGB10`, `PixelFormat.RGB12`; 8-bit HDMI only)
 - **HDR Support**: SMPTE ST 2086 / CEA-861.3 HDR static metadata
 - **Y'CbCr matrix control**: Rec.601 (SD only), Rec.709 (HD+), and Rec.2020 (HD+) matrix support
@@ -306,7 +306,7 @@ Check if a pixel format is supported for a given display mode.
 - `pixel_format`: Pixel format to check
 - Returns: True if the mode / format combination is supported
 
-**`display_static_frame(frame_data, display_mode, pixel_format=PixelFormat.YUV10, matrix=None, hdr_metadata=None, input_narrow_range=False, output_narrow_range=None) -> bool`**
+**`display_static_frame(frame_data, display_mode, pixel_format=PixelFormat.YUV10, matrix=None, hdr_metadata=None, input_narrow_range=False, output_narrow_range=None, chroma_filter=ChromaFilter.Triangle) -> bool`**
 Display a static frame continuously.
 - `frame_data`: NumPy array with image data. Accepted shape and dtype depend on `pixel_format`:
   - `BGRA` (fast preview): shape (height, width, 3) R'G'B' or (height, width, 4) BGRA; dtype `uint8` only. `input_narrow_range` controls how the library interprets the input bytes — narrow 16-235 input is expanded to full 0-255 via `_adjust_range_uint8` before BGRA packing, mirroring the capture-side range handling. `output_narrow_range` is ignored on the BGRA path (a `UserWarning` is issued if explicitly passed): the SDK's hardware conversion produces narrow-range Y'CbCr 4:2:2 on the SDI wire and full-range R'G'B' 4:4:4 on the HDMI wire regardless of buffer contents. For controlled output range — including narrow-range R'G'B' on HDMI — use `YUV10` / `RGB10` / `RGB12` instead.
@@ -320,9 +320,10 @@ Display a static frame continuously.
   - `'static_metadata'`: Optional HdrStaticMetadata object with explicit display primaries, white point, mastering luminance, and content light level fields
 - `input_narrow_range`: Whether to interpret integer `frame_data` as narrow range (float is always interpreted as full range). Default: False
 - `output_narrow_range`: Whether to output a narrow range signal. Default: `None` — each format applies its own default (True for YUV8 / YUV10 / RGB10, False for RGB12). Ignored for BGRA (a warning is issued if explicitly passed); see the `BGRA` bullet above and the [PixelFormat](#blackmagicoutput---static-display) section for per-format details.
+- `chroma_filter`: Filter used to subsample chroma to 4:2:2 for YUV8 / YUV10 output (see [`ChromaFilter`](#422-chroma)). Ignored for BGRA / RGB10 / RGB12. Kept for later `update_frame()` calls. Default: `ChromaFilter.Triangle`
 - Returns: True if successful
 
-**`display_solid_color(color, display_mode, pixel_format=PixelFormat.YUV10, matrix=None, hdr_metadata=None, input_narrow_range=False, output_narrow_range=None, patch=None, background_color=None) -> bool`**
+**`display_solid_color(color, display_mode, pixel_format=PixelFormat.YUV10, matrix=None, hdr_metadata=None, input_narrow_range=False, output_narrow_range=None, patch=None, background_color=None, chroma_filter=ChromaFilter.Triangle) -> bool`**
 Display a solid colour continuously.
 - `color`: R'G'B' tuple (r, g, b) with values:
   - Integer values (0-1023): Interpreted as 10-bit values
@@ -338,10 +339,11 @@ Display a solid colour continuously.
   - width, height: Patch dimensions (1.0, 1.0 = full screen)
   - If None, displays full screen solid colour. Default: None
 - `background_color`: R'G'B' tuple for background when using patch parameter. Uses same format as `color` parameter (respecting `input_narrow_range`). If None, defaults to black. Default: None
+- `chroma_filter`: 4:2:2 chroma subsampling filter for YUV8 / YUV10 output; it only affects the patch edges. Default: `ChromaFilter.Triangle`
 - Returns: True if successful
 
 **`update_frame(frame_data) -> bool`**
-Update currently displayed frame with new data. The pixel format, matrix, and range parameters from the most recent `display_static_frame()` call are reused. The new array must match the original's height and width and use a dtype that is valid for the configured pixel format (see `display_static_frame()` for per-format accepted dtypes). Raises `ValueError` on height/width / dtype / channel-count mismatch.
+Update currently displayed frame with new data. The pixel format, matrix, range, and chroma filter parameters from the most recent `display_static_frame()` call are reused. The new array must match the original's height and width and use a dtype that is valid for the configured pixel format (see `display_static_frame()` for per-format accepted dtypes). Raises `ValueError` on height/width / dtype / channel-count mismatch.
 - `frame_data`: New frame data as NumPy array
 - Returns: True if successful
 
@@ -777,42 +779,47 @@ Convert RGB to BGRA format.
 - This function is a pure byte-reorder + alpha-padding (R'G'B' → BGRA layout). It does no range conversion; the input bytes are passed through to the output bytes unchanged. Range handling for the BGRA path is done at the wrapper layer (`display_static_frame(output_narrow_range=...)` for output; `capture_frame_as_uint8(output_narrow_range=...)` for capture).
 - Returns: BGRA array (H×W×4), dtype uint8
 
-**`rgb_uint8_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True) -> np.ndarray`**
+**`rgb_uint8_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True, chroma_filter=ChromaFilter.Triangle) -> np.ndarray`**
 Convert R'G'B' uint8 to 8-bit Y'CbCr (2vuy) format.
 - `rgb_array`: NumPy array (H×W×3), dtype uint8 (0-255 range)
 - `matrix`: R'G'B' to Y'CbCr conversion matrix (Matrix.Rec601, Matrix.Rec709 or Matrix.Rec2020). Default: Matrix.Rec709
 - `input_narrow_range`: Whether to interpret the `rgb_array` as narrow range (16-235). Default: False
 - `output_narrow_range`: Whether to encode the Y'CbCr as narrow range (Y: 16-235, CbCr: 16-240; clamped to [0, 255], so super-blacks/super-whites are preserved). Default: True
+- `chroma_filter`: 4:2:2 chroma subsampling filter (see [`ChromaFilter`](#422-chroma)). Default: `ChromaFilter.Triangle`
 - Returns: Packed 2vuy array
 
-**`rgb_uint16_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True) -> np.ndarray`**
+**`rgb_uint16_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True, chroma_filter=ChromaFilter.Triangle) -> np.ndarray`**
 Convert R'G'B' uint16 to 8-bit Y'CbCr (2vuy) format.
 - `rgb_array`: NumPy array (H×W×3), dtype uint16 (0-65535 range)
 - `matrix`: R'G'B' to Y'CbCr conversion matrix (Matrix.Rec601, Matrix.Rec709 or Matrix.Rec2020). Default: Matrix.Rec709
 - `input_narrow_range`: Whether to interpret the `rgb_array` as narrow range. Default: False
 - `output_narrow_range`: Whether to encode the Y'CbCr as narrow range (Y: 16-235, CbCr: 16-240; clamped to [0, 255], so super-blacks/super-whites are preserved). Default: True
+- `chroma_filter`: 4:2:2 chroma subsampling filter (see [`ChromaFilter`](#422-chroma)). Default: `ChromaFilter.Triangle`
 - Returns: Packed 2vuy array
 
-**`rgb_float_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, output_narrow_range=True) -> np.ndarray`**
+**`rgb_float_to_yuv8(rgb_array, width, height, matrix=Matrix.Rec709, output_narrow_range=True, chroma_filter=ChromaFilter.Triangle) -> np.ndarray`**
 Convert R'G'B' float to 8-bit Y'CbCr (2vuy) format.
 - `rgb_array`: NumPy array (H×W×3), dtype float32 (0.0-1.0 range)
 - `matrix`: R'G'B' to Y'CbCr conversion matrix (Matrix.Rec601, Matrix.Rec709 or Matrix.Rec2020). Default: Matrix.Rec709
 - `output_narrow_range`: Whether to encode the Y'CbCr as narrow range (Y: 16-235, CbCr: 16-240; clamped to [0, 255], so super-blacks/super-whites are preserved). Default: True
+- `chroma_filter`: 4:2:2 chroma subsampling filter (see [`ChromaFilter`](#422-chroma)). Default: `ChromaFilter.Triangle`
 - Returns: Packed 2vuy array
 
-**`rgb_uint16_to_yuv10(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True) -> np.ndarray`**
+**`rgb_uint16_to_yuv10(rgb_array, width, height, matrix=Matrix.Rec709, input_narrow_range=False, output_narrow_range=True, chroma_filter=ChromaFilter.Triangle) -> np.ndarray`**
 Convert R'G'B' uint16 to 10-bit Y'CbCr (v210) format.
 - `rgb_array`: NumPy array (H×W×3), dtype uint16 (0-65535 range)
 - `matrix`: R'G'B' to Y'CbCr conversion matrix (Matrix.Rec601, Matrix.Rec709 or Matrix.Rec2020). Default: Matrix.Rec709
 - `input_narrow_range`: Whether to interpret the `rgb_array` as narrow range. Default: False
 - `output_narrow_range`: Whether to encode the Y'CbCr as narrow range. Default: True
+- `chroma_filter`: 4:2:2 chroma subsampling filter (see [`ChromaFilter`](#422-chroma)). Default: `ChromaFilter.Triangle`
 - Returns: Packed v210 array
 
-**`rgb_float_to_yuv10(rgb_array, width, height, matrix=Matrix.Rec709, output_narrow_range=True) -> np.ndarray`**
+**`rgb_float_to_yuv10(rgb_array, width, height, matrix=Matrix.Rec709, output_narrow_range=True, chroma_filter=ChromaFilter.Triangle) -> np.ndarray`**
 Convert R'G'B' float to 10-bit Y'CbCr (v210) format.
 - `rgb_array`: NumPy array (H×W×3), dtype float32 (0.0-1.0 range)
 - `matrix`: R'G'B' to Y'CbCr conversion matrix (Matrix.Rec601, Matrix.Rec709 or Matrix.Rec2020). Default: Matrix.Rec709
 - `output_narrow_range`: Whether to encode the Y'CbCr as narrow range. Default: True
+- `chroma_filter`: 4:2:2 chroma subsampling filter (see [`ChromaFilter`](#422-chroma)). Default: `ChromaFilter.Triangle`
 - Returns: Packed v210 array
 
 **`rgb_uint16_to_rgb10(rgb_array, width, height, input_narrow_range=True, output_narrow_range=True) -> np.ndarray`**
@@ -843,6 +850,7 @@ Convert R'G'B' float to 12-bit R'G'B' (bmdFormat12BitRGBLE) format.
 
 **`yuv10_to_rgb_uint16(yuv_array, width, height, matrix=Matrix.Rec709, input_narrow_range=True, output_narrow_range=False, row_bytes=None) -> np.ndarray`**
 Convert 10-bit Y'CbCr (v210) format to R'G'B' uint16.
+4:2:2 chroma is treated as co-sited and linearly interpolated to full width (see [4:2:2 Chroma](#422-chroma)).
 - `yuv_array`: NumPy array containing packed v210 data
 - `width`: Frame width in pixels
 - `height`: Frame height in pixels
@@ -854,6 +862,7 @@ Convert 10-bit Y'CbCr (v210) format to R'G'B' uint16.
 
 **`yuv10_to_rgb_float(yuv_array, width, height, matrix=Matrix.Rec709, input_narrow_range=True, row_bytes=None) -> np.ndarray`**
 Convert 10-bit Y'CbCr (v210) format to R'G'B' float.
+4:2:2 chroma is treated as co-sited and linearly interpolated to full width (see [4:2:2 Chroma](#422-chroma)).
 - `yuv_array`: NumPy array containing packed v210 data
 - `width`: Frame width in pixels
 - `height`: Frame height in pixels
@@ -864,6 +873,7 @@ Convert 10-bit Y'CbCr (v210) format to R'G'B' float.
 
 **`yuv8_to_rgb_uint16(yuv_array, width, height, matrix=Matrix.Rec709, input_narrow_range=True, output_narrow_range=False, row_bytes=None) -> np.ndarray`**
 Convert 8-bit Y'CbCr (2vuy) format to R'G'B' uint16.
+4:2:2 chroma is treated as co-sited and linearly interpolated to full width (see [4:2:2 Chroma](#422-chroma)).
 - `yuv_array`: NumPy array containing packed 2vuy data
 - `width`: Frame width in pixels
 - `height`: Frame height in pixels
@@ -875,6 +885,7 @@ Convert 8-bit Y'CbCr (2vuy) format to R'G'B' uint16.
 
 **`yuv8_to_rgb_float(yuv_array, width, height, matrix=Matrix.Rec709, input_narrow_range=True, row_bytes=None) -> np.ndarray`**
 Convert 8-bit Y'CbCr (2vuy) format to R'G'B' float.
+4:2:2 chroma is treated as co-sited and linearly interpolated to full width (see [4:2:2 Chroma](#422-chroma)).
 - `yuv_array`: NumPy array containing packed 2vuy data
 - `width`: Frame width in pixels
 - `height`: Frame height in pixels
@@ -1023,6 +1034,14 @@ with BlackmagicOutput() as output:
   - float input: Always interpreted as full range (0.0-1.0)
   - Output range configurable via `output_narrow_range` parameter
   - Defaults: `input_narrow_range=False, output_narrow_range=False`
+
+**`ChromaFilter`**
+- `Triangle`: [1 2 1] / 4, co-sited (default)
+- `LeGall53`: [−1 2 6 2 −1] / 8, co-sited
+- `Point`: the even pixel's chroma, unfiltered, co-sited
+- `Box`: [1 1] / 2, centred between the pixel pair
+
+See [4:2:2 Chroma](#422-chroma) for when to use each.
 
 ### Range Signalling Limitations
 
@@ -1599,6 +1618,42 @@ All 14 SMPTE ST 2086 / CEA-861.3 HDR static metadata fields are supported:
    - **Rec.601** is only supported for SD display modes (NTSC, PAL, etc.) and is the only matrix supported for SD
    - **Rec.709** and **Rec.2020** are only supported for HD and higher resolutions (720p, 1080p, 2K, 4K, 8K, etc.)
 8. **HLG static metadata is suppressed on transmit by the Blackmagic SDK**: When EOTF is HLG, the SDK transmits zero values for all HDR static metadata fields (display primaries, white point, mastering display luminance, MaxCLL, MaxFALL) over HDMI, even when populated explicitly via `set_static_metadata()`. This applies to anything built on the Blackmagic SDK, not just this library — confirmed by Blackmagic-to-Blackmagic loopback. The receive side reads non-zero HLG static metadata faithfully when present in an incoming signal (primaries, white point, mastering display luminance all arrive intact), so the suppression is transmit-side, not receive-side. SDI conveys HDR static metadata via SMPTE ST 2108 ANC packets (separate from VPID, which carries only EOTF and matrix) for PQ. For HLG on SDI, the SDK does not transmit ST 2108 packets, so no HDR static metadata reaches the receiver — only EOTF and matrix come through. The transmit-side suppression is consistent with the view that HLG does not require mastering display information at the receiver, but stricter than CTA-861.3 permits.
+
+## 4:2:2 Chroma
+
+Y'CbCr 4:2:2 carries one Cb and one Cr sample for each pair of pixels. BT.709 and BT.2020 site those samples on the even (first) pixel of each pair (co-sited), and receivers reconstruct chroma on that assumption.
+
+### Output
+
+When R'G'B' is converted to `YUV8` or `YUV10`, chroma is computed for every pixel and then reduced to 4:2:2 with the filter selected by `chroma_filter`:
+
+| `ChromaFilter` | Kernel | Siting |
+|---|---|---|
+| `Triangle` (default) | [1 2 1] / 4 | Co-sited |
+| `LeGall53` | [−1 2 6 2 −1] / 8 | Co-sited |
+| `Point` | [1] | Co-sited |
+| `Box` | [1 1] / 2 | Centred between the pair, half a pixel right of co-sited |
+
+- **Triangle** is a general-purpose default: it softens chroma detail finer than 4:2:2 can carry, rather than letting it alias.
+- **LeGall 5/3** is sharper than Triangle, at the cost of slight ringing on hard chroma edges.
+- **Point** takes the even pixel's chroma unfiltered. Fine chroma detail aliases, but chroma that already only changes on even pixels is reproduced exactly.
+- **Box** averages each pair, which was the library's only behaviour before `chroma_filter` was added. Its chroma sits half a pixel right of where receivers expect it, so a chroma edge appears offset after reconstruction.
+
+At the ends of each line, filter taps that fall outside the picture repeat the edge pixel.
+
+`chroma_filter` has no effect on `RGB10` / `RGB12` (4:4:4) or `BGRA` output. For `BGRA` over SDI, the SDK's hardware conversion does its own subsampling.
+
+### Capture
+
+Converting captured `YUV8` / `YUV10` to R'G'B' (`capture_frame_as_*` and the `yuv*_to_rgb_*` functions) treats chroma as co-sited and interpolates it linearly: each even pixel takes its own sample, and each odd pixel the mean of the samples either side. The last pixel of a line has no sample to its right, so it repeats the last sample.
+
+`unpack_v210()` and `unpack_2vuy()` are not interpolated: they return the wire code values, with each chroma sample repeated for both pixels of its pair.
+
+### Round trips
+
+`Point` and `LeGall53` are the exact inverse of the capture-side interpolation. Capturing a 4:2:2 frame to R'G'B' and outputting it again with either filter reproduces the original Y'CbCr code values, which suits bench tests that compare pixels across a loopback or a chain of devices. `Triangle` and `Box` soften the chroma slightly on each pass.
+
+The other direction, R'G'B' → 4:2:2 → R'G'B', is not lossless with any filter, because 4:2:2 discards half of the chroma samples.
 
 ## BGRA and Range Behaviour
 

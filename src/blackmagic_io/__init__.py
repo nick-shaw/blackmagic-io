@@ -5,6 +5,8 @@ A Python library for video I/O with Blackmagic DeckLink devices.
 Supports video output and input, with automatic format conversion.
 """
 
+from enum import Enum
+
 import numpy as np
 
 from .blackmagic_io import (
@@ -13,6 +15,7 @@ from .blackmagic_io import (
     DisplayMode,
     PixelFormat,
     Matrix,
+    ChromaFilter,
     Eotf,
     create_test_pattern,
 )
@@ -68,11 +71,11 @@ try:
         unpack_rgb12 as _unpack_rgb12,
     )
 
-    def _unwrap_matrix(matrix):
-        """Accept either the wrapper Matrix enum or the raw _decklink.Matrix."""
-        if isinstance(matrix, Matrix):
-            return matrix.value
-        return matrix
+    def _unwrap_enum(value):
+        """Accept either a wrapper enum (Matrix, ChromaFilter) or its raw decklink_io counterpart."""
+        if isinstance(value, Enum):
+            return value.value
+        return value
 
     # Wrap conversion functions to ensure C-contiguous arrays
     def rgb_to_bgra(rgb_array, width, height):
@@ -92,7 +95,8 @@ try:
         return _rgb_to_bgra(rgb_array, width, height)
 
     def rgb_uint8_to_yuv8(rgb_array, width, height, matrix=_Matrix.Rec709,
-                          input_narrow_range=False, output_narrow_range=True):
+                          input_narrow_range=False, output_narrow_range=True,
+                          chroma_filter=ChromaFilter.Triangle):
         """Convert RGB uint8 numpy array to 8-bit Y'CbCr (2vuy).
 
         Automatically converts input array to C-contiguous layout if needed.
@@ -104,14 +108,17 @@ try:
             matrix: Y'CbCr matrix (Rec601, Rec709, or Rec2020)
             input_narrow_range: If True, input is narrow range (16-235); if False, full range (0-255)
             output_narrow_range: If True, output is narrow range (Y: 16-235, CbCr: 16-240; clamped to [0, 255], so super-blacks/super-whites are preserved); if False, full range
+            chroma_filter: 4:2:2 chroma subsampling filter (see ChromaFilter). Default: Triangle
 
         Returns:
             Flat uint8 array in 2vuy format
         """
         rgb_array = np.ascontiguousarray(rgb_array)
-        return _rgb_uint8_to_yuv8(rgb_array, width, height, _unwrap_matrix(matrix), input_narrow_range, output_narrow_range)
+        return _rgb_uint8_to_yuv8(rgb_array, width, height, _unwrap_enum(matrix), input_narrow_range, output_narrow_range,
+                                  _unwrap_enum(chroma_filter))
 
-    def rgb_uint16_to_yuv8(rgb_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=False, output_narrow_range=True):
+    def rgb_uint16_to_yuv8(rgb_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=False, output_narrow_range=True,
+                           chroma_filter=ChromaFilter.Triangle):
         """Convert RGB uint16 numpy array to 8-bit Y'CbCr (2vuy).
 
         Automatically converts input array to C-contiguous layout if needed.
@@ -126,14 +133,17 @@ try:
             output_narrow_range: If True, output Y'CbCr is narrow range (Y: 16-235, CbCr: 16-240;
                                clamped to [0, 255], so super-blacks/super-whites are preserved).
                                If False, output is full range (0-255). Default: True
+            chroma_filter: 4:2:2 chroma subsampling filter (see ChromaFilter). Default: Triangle
 
         Returns:
             Flat uint8 array in 2vuy format
         """
         rgb_array = np.ascontiguousarray(rgb_array)
-        return _rgb_uint16_to_yuv8(rgb_array, width, height, _unwrap_matrix(matrix), input_narrow_range, output_narrow_range)
+        return _rgb_uint16_to_yuv8(rgb_array, width, height, _unwrap_enum(matrix), input_narrow_range, output_narrow_range,
+                                   _unwrap_enum(chroma_filter))
 
-    def rgb_float_to_yuv8(rgb_array, width, height, matrix=_Matrix.Rec709, output_narrow_range=True):
+    def rgb_float_to_yuv8(rgb_array, width, height, matrix=_Matrix.Rec709, output_narrow_range=True,
+                          chroma_filter=ChromaFilter.Triangle):
         """Convert RGB float numpy array to 8-bit Y'CbCr (2vuy).
 
         Automatically converts input array to C-contiguous layout if needed.
@@ -148,14 +158,17 @@ try:
             output_narrow_range: If True, output Y'CbCr is narrow range (Y: 16-235, CbCr: 16-240;
                                clamped to [0, 255], so super-blacks/super-whites are preserved).
                                If False, output is full range (0-255). Default: True
+            chroma_filter: 4:2:2 chroma subsampling filter (see ChromaFilter). Default: Triangle
 
         Returns:
             Flat uint8 array in 2vuy format
         """
         rgb_array = np.ascontiguousarray(rgb_array)
-        return _rgb_float_to_yuv8(rgb_array, width, height, _unwrap_matrix(matrix), output_narrow_range)
+        return _rgb_float_to_yuv8(rgb_array, width, height, _unwrap_enum(matrix), output_narrow_range,
+                                  _unwrap_enum(chroma_filter))
 
-    def rgb_uint16_to_yuv10(rgb_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=False, output_narrow_range=True):
+    def rgb_uint16_to_yuv10(rgb_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=False, output_narrow_range=True,
+                            chroma_filter=ChromaFilter.Triangle):
         """Convert RGB uint16 numpy array to 10-bit Y'CbCr (v210).
 
         Automatically converts input array to C-contiguous layout if needed.
@@ -169,14 +182,17 @@ try:
                               If False, input is full range (0-65535). Default: False
             output_narrow_range: If True, output Y'CbCr is narrow range (Y: 64-940, CbCr: 64-960).
                                If False, output is full range (0-1023). Default: True
+            chroma_filter: 4:2:2 chroma subsampling filter (see ChromaFilter). Default: Triangle
 
         Returns:
             Flat uint8 array in v210 format
         """
         rgb_array = np.ascontiguousarray(rgb_array)
-        return _rgb_uint16_to_yuv10(rgb_array, width, height, _unwrap_matrix(matrix), input_narrow_range, output_narrow_range)
+        return _rgb_uint16_to_yuv10(rgb_array, width, height, _unwrap_enum(matrix), input_narrow_range, output_narrow_range,
+                                    _unwrap_enum(chroma_filter))
 
-    def rgb_float_to_yuv10(rgb_array, width, height, matrix=_Matrix.Rec709, output_narrow_range=True):
+    def rgb_float_to_yuv10(rgb_array, width, height, matrix=_Matrix.Rec709, output_narrow_range=True,
+                           chroma_filter=ChromaFilter.Triangle):
         """Convert RGB float numpy array to 10-bit Y'CbCr (v210).
 
         Automatically converts input array to C-contiguous layout if needed.
@@ -192,12 +208,14 @@ try:
             matrix: Y'CbCr matrix (Rec601, Rec709, or Rec2020)
             output_narrow_range: If True, output Y'CbCr is narrow range (Y: 64-940, CbCr: 64-960).
                                If False, output is full range (0-1023). Default: True
+            chroma_filter: 4:2:2 chroma subsampling filter (see ChromaFilter). Default: Triangle
 
         Returns:
             Flat uint8 array in v210 format
         """
         rgb_array = np.ascontiguousarray(rgb_array)
-        return _rgb_float_to_yuv10(rgb_array, width, height, _unwrap_matrix(matrix), output_narrow_range)
+        return _rgb_float_to_yuv10(rgb_array, width, height, _unwrap_enum(matrix), output_narrow_range,
+                                   _unwrap_enum(chroma_filter))
 
     def rgb_uint16_to_rgb10(rgb_array, width, height, input_narrow_range=True, output_narrow_range=True):
         """Convert RGB uint16 numpy array to 10-bit RGB r210 format.
@@ -281,6 +299,8 @@ try:
     def yuv10_to_rgb_uint16(yuv_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=True, output_narrow_range=False, row_bytes=None):
         """Convert 10-bit Y'CbCr (v210) to RGB uint16.
 
+        4:2:2 chroma is treated as co-sited and linearly interpolated to full width.
+
         Args:
             yuv_array: Flat uint8 array in v210 format
             width: Image width
@@ -296,12 +316,14 @@ try:
             HxWx3 RGB array (uint16)
         """
         yuv_array = np.ascontiguousarray(yuv_array)
-        return _yuv10_to_rgb_uint16(yuv_array, width, height, _unwrap_matrix(matrix), input_narrow_range, output_narrow_range,
+        return _yuv10_to_rgb_uint16(yuv_array, width, height, _unwrap_enum(matrix), input_narrow_range, output_narrow_range,
                                     -1 if row_bytes is None else row_bytes)
 
     def yuv10_to_rgb_float(yuv_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=True, row_bytes=None):
         """Convert 10-bit Y'CbCr (v210) to RGB float.
 
+        4:2:2 chroma is treated as co-sited and linearly interpolated to full width.
+
         Args:
             yuv_array: Flat uint8 array in v210 format
             width: Image width
@@ -316,11 +338,13 @@ try:
             HxWx3 RGB array (float, 0.0-1.0 full range)
         """
         yuv_array = np.ascontiguousarray(yuv_array)
-        return _yuv10_to_rgb_float(yuv_array, width, height, _unwrap_matrix(matrix), input_narrow_range,
+        return _yuv10_to_rgb_float(yuv_array, width, height, _unwrap_enum(matrix), input_narrow_range,
                                    -1 if row_bytes is None else row_bytes)
 
     def yuv8_to_rgb_uint16(yuv_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=True, output_narrow_range=False, row_bytes=None):
         """Convert 8-bit Y'CbCr (2vuy) to RGB uint16.
+
+        4:2:2 chroma is treated as co-sited and linearly interpolated to full width.
 
         Args:
             yuv_array: Flat uint8 array in 2vuy format
@@ -336,11 +360,13 @@ try:
             HxWx3 RGB array (uint16)
         """
         yuv_array = np.ascontiguousarray(yuv_array)
-        return _yuv8_to_rgb_uint16(yuv_array, width, height, _unwrap_matrix(matrix), input_narrow_range, output_narrow_range,
+        return _yuv8_to_rgb_uint16(yuv_array, width, height, _unwrap_enum(matrix), input_narrow_range, output_narrow_range,
                                    -1 if row_bytes is None else row_bytes)
 
     def yuv8_to_rgb_float(yuv_array, width, height, matrix=_Matrix.Rec709, input_narrow_range=True, row_bytes=None):
         """Convert 8-bit Y'CbCr (2vuy) to RGB float.
+
+        4:2:2 chroma is treated as co-sited and linearly interpolated to full width.
 
         Args:
             yuv_array: Flat uint8 array in 2vuy format
@@ -355,7 +381,7 @@ try:
             HxWx3 RGB array (float, 0.0-1.0 full range)
         """
         yuv_array = np.ascontiguousarray(yuv_array)
-        return _yuv8_to_rgb_float(yuv_array, width, height, _unwrap_matrix(matrix), input_narrow_range,
+        return _yuv8_to_rgb_float(yuv_array, width, height, _unwrap_enum(matrix), input_narrow_range,
                                   -1 if row_bytes is None else row_bytes)
 
     def rgb10_to_uint16(rgb_array, width, height, input_narrow_range=True, output_narrow_range=False, row_bytes=None):
@@ -519,6 +545,7 @@ __all__ = [
     "DisplayMode",
     "PixelFormat",
     "Matrix",
+    "ChromaFilter",
     "Eotf",
     "InputConnection",
     "create_test_pattern",

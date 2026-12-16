@@ -29,13 +29,16 @@ pytestmark = [pytest.mark.hardware, pytest.mark.hdmi, pytest.mark.loopback]
 
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
+from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, ycbcr_round_trip
 DISPLAY_MODE = DisplayMode.HD1080p25
 CAPTURE_TIMEOUT_MS = 10000
 
 
 # (label, pixel_format, mean_tolerance, max_tolerance)
+# YUV10 is compared against the software round trip (see _ycbcr_reference),
+# RGB12 against the source pattern.
 CASES = [
-    ("YUV10", PixelFormat.YUV10, 0.02, 0.15),
+    ("YUV10", PixelFormat.YUV10, YCBCR_LOOPBACK_TOLERANCE, YCBCR_LOOPBACK_TOLERANCE),
     ("RGB12", PixelFormat.RGB12, 0.01, 0.05),
 ]
 
@@ -95,13 +98,18 @@ def test_hdmi_loopback(output_device, label, pixel_format, mean_tol, max_tol):
             f"{label}: captured shape {captured.shape} != source {rgb_pattern.shape}"
         )
 
-        diff = np.abs(rgb_pattern - captured)
+        if pixel_format == PixelFormat.YUV10:
+            expected = ycbcr_round_trip(rgb_pattern, pixel_format, Matrix.Rec709)
+        else:
+            expected = rgb_pattern
+
+        diff = np.abs(expected - captured)
         mean_err = float(np.mean(diff))
         max_err = float(np.max(diff))
 
         assert mean_err < mean_tol, (
-            f"{label}: mean error {mean_err:.4f} exceeds {mean_tol}"
+            f"{label}: mean error {mean_err:.6f} exceeds {mean_tol}"
         )
         assert max_err < max_tol, (
-            f"{label}: max error {max_err:.4f} exceeds {max_tol}"
+            f"{label}: max error {max_err:.6f} exceeds {max_tol}"
         )

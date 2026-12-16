@@ -1,8 +1,12 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
+#include <algorithm>
+#include <string>
+#include <vector>
 #include "decklink_output.hpp"
 #include "decklink_input.hpp"
+#include "chroma_422.hpp"
 
 // Windows doesn't have ssize_t, but pybind11/numpy uses it for strides
 #ifdef _WIN32
@@ -50,7 +54,185 @@ py::array_t<uint8_t> rgb_to_bgra(py::array_t<uint8_t> rgb_array, int width, int 
     return result;
 }
 
-py::array_t<uint8_t> rgb_uint16_to_yuv10(py::array_t<uint16_t> rgb_array, int width, int height, DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709, bool input_narrow_range = false, bool output_narrow_range = true) {
+// Between the packed formats and R'G'B', Y' is normalised to 0..1 and Cb/Cr
+// to -1..+1 ((1-Kr) form).
+struct YCbCrCoefficients {
+    double Kr;
+    double Kb;
+    double Kg;
+};
+
+static YCbCrCoefficients ycbcrCoefficients(DeckLinkOutput::Matrix matrix)
+{
+    double Kr, Kb;
+    switch (matrix) {
+        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
+        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
+        case DeckLinkOutput::Matrix::Rec709:
+        default:                             Kr = 0.2126; Kb = 0.0722; break;
+    }
+    return {Kr, Kb, 1.0 - Kr - Kb};
+}
+
+// Narrow range is the 8-bit levels scaled up to the bit depth.
+struct YCbCrCodeRange {
+    double lumaBlack;
+    double lumaSpan;
+    double chromaMid;
+    double chromaSpan;  // code distance from chromaMid to chroma of +1
+    int maxCode;
+};
+
+static YCbCrCodeRange ycbcrCodeRange(int bitDepth, bool narrow)
+{
+    double scale = 1 << (bitDepth - 8);
+    int maxCode = (1 << bitDepth) - 1;
+    if (narrow) {
+        return {16.0 * scale, 219.0 * scale, 128.0 * scale, 112.0 * scale, maxCode};
+    }
+    return {0.0, (double)maxCode, 128.0 * scale, maxCode / 2.0, maxCode};
+}
+
+static uint32_t quantizeCode(double value, double offset, double span, int maxCode)
+{
+    int code = (int)(value * span + offset + 0.5);
+    return (uint32_t)std::clamp(code, 0, maxCode);
+}
+
+static uint32_t quantizeLuma(double luma, const YCbCrCodeRange& range)
+{
+    return quantizeCode(luma, range.lumaBlack, range.lumaSpan, range.maxCode);
+}
+
+static uint32_t quantizeChroma(double chroma, const YCbCrCodeRange& range)
+{
+    return quantizeCode(chroma, range.chromaMid, range.chromaSpan, range.maxCode);
+}
+
+static double normalizeLuma(uint32_t code, const YCbCrCodeRange& range)
+{
+    return (code - range.lumaBlack) / range.lumaSpan;
+}
+
+static double normalizeChroma(uint32_t code, const YCbCrCodeRange& range)
+{
+    return (code - range.chromaMid) / range.chromaSpan;
+}
+
+// v210: 6 pixels in 4 little-endian 32-bit words, each word holding three
+// 10-bit components in bits [9:0] [19:10] [29:20], in the order
+// Cb0 Y0 Cr0 | Y1 Cb1 Y2 | Cr1 Y3 Cb2 | Y4 Cr2 Y5.
+// 2vuy: one byte per component, Cb Y0 Cr Y1 per pixel pair.
+enum class YCbCr422Layout { V210, TwoVuy };
+
+static int encodedRowBytes(YCbCr422Layout layout, int width)
+{
+    if (layout == YCbCr422Layout::V210) {
+        return ((width + 5) / 6) * 16;
+    }
+    return chromaSampleCount422(width) * 4;
+}
+
+static int nativeRowBytes(YCbCr422Layout layout, int width)
+{
+    if (layout == YCbCr422Layout::V210) {
+        return ((width + 47) / 48) * 128;
+    }
+    return width * 2;
+}
+
+static void packV210Row(const double* luma, const double* cbSited, const double* crSited,
+                        int width, const YCbCrCodeRange& range, uint8_t* rowDst)
+{
+    uint32_t* words = reinterpret_cast<uint32_t*>(rowDst);
+    int chromaCount = chromaSampleCount422(width);
+    uint32_t blackLuma = (uint32_t)range.lumaBlack;
+    uint32_t neutralChroma = (uint32_t)range.chromaMid;
+
+    for (int x = 0; x < width; x += 6) {
+        uint32_t y[6], cb[3], cr[3];
+        for (int i = 0; i < 6; i++) {
+            y[i] = (x + i < width) ? quantizeLuma(luma[x + i], range) : blackLuma;
+        }
+        for (int i = 0; i < 3; i++) {
+            int k = x / 2 + i;
+            cb[i] = (k < chromaCount) ? quantizeChroma(cbSited[k], range) : neutralChroma;
+            cr[i] = (k < chromaCount) ? quantizeChroma(crSited[k], range) : neutralChroma;
+        }
+
+        uint32_t* group = words + (x / 6) * 4;
+        group[0] = cb[0] | (y[0] << 10) | (cr[0] << 20);
+        group[1] = y[1]  | (cb[1] << 10) | (y[2] << 20);
+        group[2] = cr[1] | (y[3] << 10) | (cb[2] << 20);
+        group[3] = y[4]  | (cr[2] << 10) | (y[5] << 20);
+    }
+}
+
+static void unpackV210Row(const uint8_t* rowSrc, int width, const YCbCrCodeRange& range,
+                          double* luma, double* cbSited, double* crSited)
+{
+    const uint32_t* words = reinterpret_cast<const uint32_t*>(rowSrc);
+    int chromaCount = chromaSampleCount422(width);
+
+    for (int x = 0; x < width; x += 6) {
+        const uint32_t* group = words + (x / 6) * 4;
+        const uint32_t y[6] = {
+            (group[0] >> 10) & 0x3FF, group[1] & 0x3FF, (group[1] >> 20) & 0x3FF,
+            (group[2] >> 10) & 0x3FF, group[3] & 0x3FF, (group[3] >> 20) & 0x3FF,
+        };
+        const uint32_t cb[3] = {group[0] & 0x3FF, (group[1] >> 10) & 0x3FF, (group[2] >> 20) & 0x3FF};
+        const uint32_t cr[3] = {(group[0] >> 20) & 0x3FF, group[2] & 0x3FF, (group[3] >> 10) & 0x3FF};
+
+        for (int i = 0; i < 6 && x + i < width; i++) {
+            luma[x + i] = normalizeLuma(y[i], range);
+        }
+        for (int i = 0; i < 3 && x / 2 + i < chromaCount; i++) {
+            cbSited[x / 2 + i] = normalizeChroma(cb[i], range);
+            crSited[x / 2 + i] = normalizeChroma(cr[i], range);
+        }
+    }
+}
+
+static void pack2vuyRow(const double* luma, const double* cbSited, const double* crSited,
+                        int width, const YCbCrCodeRange& range, uint8_t* rowDst)
+{
+    for (int k = 0; k < chromaSampleCount422(width); k++) {
+        int x = 2 * k;
+        uint8_t* pair = rowDst + 4 * k;
+        pair[0] = (uint8_t)quantizeChroma(cbSited[k], range);
+        pair[1] = (uint8_t)quantizeLuma(luma[x], range);
+        pair[2] = (uint8_t)quantizeChroma(crSited[k], range);
+        pair[3] = (x + 1 < width) ? (uint8_t)quantizeLuma(luma[x + 1], range) : (uint8_t)range.lumaBlack;
+    }
+}
+
+static void unpack2vuyRow(const uint8_t* rowSrc, int width, const YCbCrCodeRange& range,
+                          double* luma, double* cbSited, double* crSited)
+{
+    for (int k = 0; k < chromaSampleCount422(width); k++) {
+        int x = 2 * k;
+        const uint8_t* pair = rowSrc + 4 * k;
+        cbSited[k] = normalizeChroma(pair[0], range);
+        luma[x] = normalizeLuma(pair[1], range);
+        crSited[k] = normalizeChroma(pair[2], range);
+        if (x + 1 < width) {
+            luma[x + 1] = normalizeLuma(pair[3], range);
+        }
+    }
+}
+
+static int layoutBitDepth(YCbCr422Layout layout)
+{
+    return layout == YCbCr422Layout::V210 ? 10 : 8;
+}
+
+// `normalize` maps one input component to 0..1.
+template <typename T, typename Normalize>
+static py::array_t<uint8_t> rgbToYCbCr422(py::array_t<T> rgb_array, int width, int height,
+                                          DeckLinkOutput::Matrix matrix, bool output_narrow_range,
+                                          ChromaFilter chroma_filter, YCbCr422Layout layout,
+                                          Normalize normalize)
+{
     auto buf = rgb_array.request();
 
     if (buf.ndim != 3 || buf.shape[2] != 3) {
@@ -61,204 +243,157 @@ py::array_t<uint8_t> rgb_uint16_to_yuv10(py::array_t<uint16_t> rgb_array, int wi
         throw std::runtime_error("Array dimensions don't match specified width/height");
     }
 
-    // v210 format: 6 pixels packed into 4 32-bit words (16 bytes)
-    int row_bytes = ((width + 5) / 6) * 16;
-    auto result = py::array_t<uint8_t>(height * row_bytes);
-    auto res_buf = result.request();
+    int row_bytes = encodedRowBytes(layout, width);
+    auto result = py::array_t<uint8_t>((size_t)height * row_bytes);
+    uint8_t* dst = static_cast<uint8_t*>(result.request().ptr);
 
     const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint32_t* dst = static_cast<uint32_t*>(res_buf.ptr);
-
-    // Get strides in bytes
     ssize_t stride_y = buf.strides[0];
     ssize_t stride_x = buf.strides[1];
 
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
+    const YCbCrCoefficients k = ycbcrCoefficients(matrix);
+    const YCbCrCodeRange range = ycbcrCodeRange(layoutBitDepth(layout), output_narrow_range);
 
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x += 6) {
-            uint16_t y_values[6], u_values[3], v_values[3];
-            double cb_temp[6], cr_temp[6];   // chroma in -1..+1
+    int chromaCount = chromaSampleCount422(width);
+    std::vector<double> luma(width), cb(width), cr(width);
+    std::vector<double> cbSited(chromaCount), crSited(chromaCount);
 
-            // Convert RGB to YCbCr for up to 6 pixels
-            for (int i = 0; i < 6; i++) {
-                int pixel_x = x + i;
-                if (pixel_x < width) {
-                    const uint16_t* pixel = reinterpret_cast<const uint16_t*>(
-                        src_base + y * stride_y + pixel_x * stride_x);
-                    uint16_t r = pixel[0];
-                    uint16_t g = pixel[1];
-                    uint16_t b = pixel[2];
+    for (int row = 0; row < height; row++) {
+        for (int x = 0; x < width; x++) {
+            const T* pixel = reinterpret_cast<const T*>(src_base + row * stride_y + x * stride_x);
+            double r = normalize(pixel[0]);
+            double g = normalize(pixel[1]);
+            double b = normalize(pixel[2]);
 
-                    double rf, gf, bf;
-                    if (input_narrow_range) {
-                        rf = (r - (64 << 6)) / (double)(876 << 6);
-                        gf = (g - (64 << 6)) / (double)(876 << 6);
-                        bf = (b - (64 << 6)) / (double)(876 << 6);
-                    } else {
-                        rf = r / 65535.0;
-                        gf = g / 65535.0;
-                        bf = b / 65535.0;
-                    }
+            luma[x] = k.Kr * r + k.Kg * g + k.Kb * b;
+            cb[x] = (b - luma[x]) / (1.0 - k.Kb);
+            cr[x] = (r - luma[x]) / (1.0 - k.Kr);
+        }
 
-                    // RGB -> YCbCr ((1-Kr) form, chroma in -1..+1)
-                    double yf  = Kr * rf + Kg * gf + Kb * bf;
-                    double cbf = (bf - yf) / (1.0 - Kb);
-                    double crf = (rf - yf) / (1.0 - Kr);
+        subsampleChroma422(cb.data(), width, chroma_filter, cbSited.data());
+        subsampleChroma422(cr.data(), width, chroma_filter, crSited.data());
 
-                    int y10;
-                    if (output_narrow_range) {
-                        y10 = (int)(yf * 876.0 + 64.0 + 0.5);
-                    } else {
-                        y10 = (int)(yf * 1023.0 + 0.5);
-                    }
-                    y_values[i] = (uint16_t)(y10 < 0 ? 0 : (y10 > 1023 ? 1023 : y10));
-                    cb_temp[i] = cbf;
-                    cr_temp[i] = crf;
-                } else {
-                    y_values[i] = output_narrow_range ? 64 : 0;
-                    cb_temp[i] = 0.0;
-                    cr_temp[i] = 0.0;
-                }
-            }
-
-            // Average pairs of Cb/Cr samples for 4:2:2 chroma subsampling
-            for (int i = 0; i < 3; i++) {
-                double cb_avg = (cb_temp[i*2] + cb_temp[i*2+1]) * 0.5;
-                double cr_avg = (cr_temp[i*2] + cr_temp[i*2+1]) * 0.5;
-                int cb10, cr10;
-                if (output_narrow_range) {
-                    cb10 = (int)(cb_avg * 448.0 + 512.0 + 0.5);
-                    cr10 = (int)(cr_avg * 448.0 + 512.0 + 0.5);
-                } else {
-                    cb10 = (int)(cb_avg * 1023.0 / 2.0 + 512.0 + 0.5);
-                    cr10 = (int)(cr_avg * 1023.0 / 2.0 + 512.0 + 0.5);
-                }
-                u_values[i] = (uint16_t)(cb10 < 0 ? 0 : (cb10 > 1023 ? 1023 : cb10));
-                v_values[i] = (uint16_t)(cr10 < 0 ? 0 : (cr10 > 1023 ? 1023 : cr10));
-            }
-
-            // Pack into v210 format
-            // v210 is little-endian with component order: Cb Y Cr (U Y V)
-            // Each DWORD: comp0[9:0] comp1[9:0] comp2[9:0] xx[1:0]
-            // Written in little-endian byte order
-            int dst_idx = (y * row_bytes / 4) + ((x / 6) * 4);
-            dst[dst_idx + 0] = (u_values[0] << 0) | (y_values[0] << 10) | (v_values[0] << 20);
-            dst[dst_idx + 1] = (y_values[1] << 0) | (u_values[1] << 10) | (y_values[2] << 20);
-            dst[dst_idx + 2] = (v_values[1] << 0) | (y_values[3] << 10) | (u_values[2] << 20);
-            dst[dst_idx + 3] = (y_values[4] << 0) | (v_values[2] << 10) | (y_values[5] << 20);
+        uint8_t* rowDst = dst + (size_t)row * row_bytes;
+        if (layout == YCbCr422Layout::V210) {
+            packV210Row(luma.data(), cbSited.data(), crSited.data(), width, range, rowDst);
+        } else {
+            pack2vuyRow(luma.data(), cbSited.data(), crSited.data(), width, range, rowDst);
         }
     }
 
     return result;
 }
 
-py::array_t<uint8_t> rgb_float_to_yuv10(py::array_t<float> rgb_array, int width, int height, DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709, bool output_narrow_range = true) {
-    auto buf = rgb_array.request();
+// `store` writes one R'G'B' pixel from normalised values.
+template <typename OutT, typename Store>
+static py::array_t<OutT> yCbCr422ToRgb(py::array_t<uint8_t> yuv_array, int width, int height,
+                                       DeckLinkOutput::Matrix matrix, bool input_narrow_range,
+                                       int row_bytes, YCbCr422Layout layout, Store store)
+{
+    const std::string formatName = (layout == YCbCr422Layout::V210) ? "v210" : "2vuy";
+    auto buf = yuv_array.request();
 
-    if (buf.ndim != 3 || buf.shape[2] != 3) {
-        throw std::runtime_error("Input array must be HxWx3 RGB format");
+    if (buf.ndim != 1) {
+        throw std::runtime_error("Input array must be 1D " + formatName + " format");
     }
 
-    if (buf.shape[0] != height || buf.shape[1] != width) {
-        throw std::runtime_error("Array dimensions don't match specified width/height");
+    if (row_bytes < 0) {
+        row_bytes = nativeRowBytes(layout, width);
     }
 
-    // v210 format: 6 pixels packed into 4 32-bit words (16 bytes)
-    int row_bytes = ((width + 5) / 6) * 16;
-    auto result = py::array_t<uint8_t>(height * row_bytes);
-    auto res_buf = result.request();
+    long expected_size = (long)row_bytes * height;
+    if (buf.size < expected_size) {
+        throw std::runtime_error("Input array size too small for " + formatName + " format");
+    }
 
+    auto result = py::array_t<OutT>({height, width, 3});
+    OutT* dst = static_cast<OutT*>(result.request().ptr);
     const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint32_t* dst = static_cast<uint32_t*>(res_buf.ptr);
 
-    // Get strides in bytes
-    ssize_t stride_y = buf.strides[0];
-    ssize_t stride_x = buf.strides[1];
+    const YCbCrCoefficients k = ycbcrCoefficients(matrix);
+    const YCbCrCodeRange range = ycbcrCodeRange(layoutBitDepth(layout), input_narrow_range);
+    const double greenFromCr = k.Kr * (1.0 - k.Kr) / k.Kg;
+    const double greenFromCb = k.Kb * (1.0 - k.Kb) / k.Kg;
 
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
+    int chromaCount = chromaSampleCount422(width);
+    std::vector<double> luma(width), cb(width), cr(width);
+    std::vector<double> cbSited(chromaCount), crSited(chromaCount);
 
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x += 6) {
-            uint16_t y_values[6], u_values[3], v_values[3];
-            double cb_temp[6], cr_temp[6];   // chroma in -1..+1
+    for (int row = 0; row < height; row++) {
+        const uint8_t* rowSrc = src_base + (size_t)row * row_bytes;
+        if (layout == YCbCr422Layout::V210) {
+            unpackV210Row(rowSrc, width, range, luma.data(), cbSited.data(), crSited.data());
+        } else {
+            unpack2vuyRow(rowSrc, width, range, luma.data(), cbSited.data(), crSited.data());
+        }
 
-            // Convert RGB to YCbCr for up to 6 pixels
-            for (int i = 0; i < 6; i++) {
-                int pixel_x = x + i;
-                if (pixel_x < width) {
-                    const float* pixel = reinterpret_cast<const float*>(
-                        src_base + y * stride_y + pixel_x * stride_x);
-                    double rf = pixel[0];
-                    double gf = pixel[1];
-                    double bf = pixel[2];
+        interpolateChroma422(cbSited.data(), width, cb.data());
+        interpolateChroma422(crSited.data(), width, cr.data());
 
-                    // RGB -> YCbCr ((1-Kr) form, chroma in -1..+1)
-                    double yf  = Kr * rf + Kg * gf + Kb * bf;
-                    double cbf = (bf - yf) / (1.0 - Kb);
-                    double crf = (rf - yf) / (1.0 - Kr);
-
-                    int y10;
-                    if (output_narrow_range) {
-                        y10 = (int)(yf * 876.0 + 64.0 + 0.5);
-                    } else {
-                        y10 = (int)(yf * 1023.0 + 0.5);
-                    }
-                    y_values[i] = (uint16_t)(y10 < 0 ? 0 : (y10 > 1023 ? 1023 : y10));
-                    cb_temp[i] = cbf;
-                    cr_temp[i] = crf;
-                } else {
-                    y_values[i] = output_narrow_range ? 64 : 0;
-                    cb_temp[i] = 0.0;
-                    cr_temp[i] = 0.0;
-                }
-            }
-
-            // Average pairs of Cb/Cr samples for 4:2:2 chroma subsampling
-            for (int i = 0; i < 3; i++) {
-                double cb_avg = (cb_temp[i*2] + cb_temp[i*2+1]) * 0.5;
-                double cr_avg = (cr_temp[i*2] + cr_temp[i*2+1]) * 0.5;
-                int cb10, cr10;
-                if (output_narrow_range) {
-                    cb10 = (int)(cb_avg * 448.0 + 512.0 + 0.5);
-                    cr10 = (int)(cr_avg * 448.0 + 512.0 + 0.5);
-                } else {
-                    cb10 = (int)(cb_avg * 1023.0 / 2.0 + 512.0 + 0.5);
-                    cr10 = (int)(cr_avg * 1023.0 / 2.0 + 512.0 + 0.5);
-                }
-                u_values[i] = (uint16_t)(cb10 < 0 ? 0 : (cb10 > 1023 ? 1023 : cb10));
-                v_values[i] = (uint16_t)(cr10 < 0 ? 0 : (cr10 > 1023 ? 1023 : cr10));
-            }
-
-            // Pack into v210 format
-            // v210 is little-endian with component order: Cb Y Cr (U Y V)
-            // Each DWORD: comp0[9:0] comp1[9:0] comp2[9:0] xx[1:0]
-            // Written in little-endian byte order
-            int dst_idx = (y * row_bytes / 4) + ((x / 6) * 4);
-            dst[dst_idx + 0] = (u_values[0] << 0) | (y_values[0] << 10) | (v_values[0] << 20);
-            dst[dst_idx + 1] = (y_values[1] << 0) | (u_values[1] << 10) | (y_values[2] << 20);
-            dst[dst_idx + 2] = (v_values[1] << 0) | (y_values[3] << 10) | (u_values[2] << 20);
-            dst[dst_idx + 3] = (y_values[4] << 0) | (v_values[2] << 10) | (y_values[5] << 20);
+        for (int x = 0; x < width; x++) {
+            double r = luma[x] + (1.0 - k.Kr) * cr[x];
+            double b = luma[x] + (1.0 - k.Kb) * cb[x];
+            double g = luma[x] - greenFromCr * cr[x] - greenFromCb * cb[x];
+            store(r, g, b, dst + ((size_t)row * width + x) * 3);
         }
     }
 
     return result;
+}
+
+static auto uint8Normalizer(bool input_narrow_range)
+{
+    return [input_narrow_range](uint8_t value) {
+        return input_narrow_range ? (value - 16) / 219.0 : value / 255.0;
+    };
+}
+
+static auto uint16Normalizer(bool input_narrow_range)
+{
+    return [input_narrow_range](uint16_t value) {
+        return input_narrow_range ? (value - (64 << 6)) / (double)(876 << 6) : value / 65535.0;
+    };
+}
+
+static double normalizeFloat(float value)
+{
+    return value;
+}
+
+// Super-whites are allowed through; values are clamped only to the uint16 range.
+static auto uint16Store(bool output_narrow_range)
+{
+    double outMin = output_narrow_range ? 64.0 * 64.0 : 0.0;
+    double outRange = output_narrow_range ? 876.0 * 64.0 : 65535.0;
+    return [outMin, outRange](double r, double g, double b, uint16_t* dst) {
+        dst[0] = (uint16_t)std::max(0.0, std::min(65535.0, r * outRange + outMin));
+        dst[1] = (uint16_t)std::max(0.0, std::min(65535.0, g * outRange + outMin));
+        dst[2] = (uint16_t)std::max(0.0, std::min(65535.0, b * outRange + outMin));
+    };
+}
+
+// Super-whites are allowed: values above 1.0 are kept.
+static void storeFloat(double r, double g, double b, float* dst)
+{
+    dst[0] = static_cast<float>(r);
+    dst[1] = static_cast<float>(g);
+    dst[2] = static_cast<float>(b);
+}
+
+py::array_t<uint8_t> rgb_uint16_to_yuv10(py::array_t<uint16_t> rgb_array, int width, int height,
+                                         DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                         bool input_narrow_range = false, bool output_narrow_range = true,
+                                         ChromaFilter chroma_filter = ChromaFilter::Triangle) {
+    return rgbToYCbCr422(rgb_array, width, height, matrix, output_narrow_range, chroma_filter,
+                         YCbCr422Layout::V210, uint16Normalizer(input_narrow_range));
+}
+
+py::array_t<uint8_t> rgb_float_to_yuv10(py::array_t<float> rgb_array, int width, int height,
+                                        DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                        bool output_narrow_range = true,
+                                        ChromaFilter chroma_filter = ChromaFilter::Triangle) {
+    return rgbToYCbCr422(rgb_array, width, height, matrix, output_narrow_range, chroma_filter,
+                         YCbCr422Layout::V210, normalizeFloat);
 }
 
 py::array_t<uint8_t> rgb_uint16_to_rgb10(py::array_t<uint16_t> rgb_array, int width, int height, bool input_narrow_range = true, bool output_narrow_range = true) {
@@ -551,236 +686,19 @@ py::array_t<uint8_t> rgb_float_to_rgb12(py::array_t<float> rgb_array, int width,
     return result;
 }
 
-py::array_t<uint16_t> yuv10_to_rgb_uint16(py::array_t<uint8_t> yuv_array, int width, int height, DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709, bool input_narrow_range = true, bool output_narrow_range = false, int row_bytes = -1) {
-    auto buf = yuv_array.request();
-
-    if (buf.ndim != 1) {
-        throw std::runtime_error("Input array must be 1D v210 format");
-    }
-
-    // Calculate row bytes if not provided (for backwards compatibility)
-    if (row_bytes < 0) {
-        row_bytes = ((width + 47) / 48) * 128;
-    }
-
-    long expected_size = row_bytes * height;
-    if (buf.size < expected_size) {
-        throw std::runtime_error("Input array size too small for v210 format");
-    }
-
-    auto result = py::array_t<uint16_t>({height, width, 3});
-    auto res_buf = result.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint16_t* dst = static_cast<uint16_t*>(res_buf.ptr);
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        const uint32_t* src = reinterpret_cast<const uint32_t*>(src_base + y * row_bytes);
-        for (int x = 0; x < width; x += 6) {
-            int groupIndex = (x / 6) * 4;
-            const uint32_t* group = src + groupIndex;
-
-            uint32_t d0 = group[0];
-            uint32_t d1 = group[1];
-            uint32_t d2 = group[2];
-            uint32_t d3 = group[3];
-
-            for (int i = 0; i < 6 && (x + i) < width; i++) {
-                uint16_t y_val, cb_val, cr_val;
-
-                switch (i) {
-                    case 0:
-                        y_val = (d0 >> 10) & 0x3FF;
-                        cb_val = d0 & 0x3FF;
-                        cr_val = (d0 >> 20) & 0x3FF;
-                        break;
-                    case 1:
-                        y_val = d1 & 0x3FF;
-                        cb_val = d0 & 0x3FF;
-                        cr_val = (d0 >> 20) & 0x3FF;
-                        break;
-                    case 2:
-                        y_val = (d1 >> 20) & 0x3FF;
-                        cb_val = (d1 >> 10) & 0x3FF;
-                        cr_val = d2 & 0x3FF;
-                        break;
-                    case 3:
-                        y_val = (d2 >> 10) & 0x3FF;
-                        cb_val = (d1 >> 10) & 0x3FF;
-                        cr_val = d2 & 0x3FF;
-                        break;
-                    case 4:
-                        y_val = d3 & 0x3FF;
-                        cb_val = (d2 >> 20) & 0x3FF;
-                        cr_val = (d3 >> 10) & 0x3FF;
-                        break;
-                    case 5:
-                        y_val = (d3 >> 20) & 0x3FF;
-                        cb_val = (d2 >> 20) & 0x3FF;
-                        cr_val = (d3 >> 10) & 0x3FF;
-                        break;
-                }
-
-                // Normalise Y to 0..1 and Cb/Cr to -1..+1
-                double yf, cbf, crf;
-                if (input_narrow_range) {
-                    yf  = (y_val  -  64.0) / 876.0;
-                    cbf = (cb_val - 512.0) / 448.0;
-                    crf = (cr_val - 512.0) / 448.0;
-                } else {
-                    yf  =  y_val           / 1023.0;
-                    cbf = (cb_val - 512.0) * 2.0 / 1023.0;
-                    crf = (cr_val - 512.0) * 2.0 / 1023.0;
-                }
-
-                // YCbCr -> RGB ((1-Kr) form, chroma in -1..+1)
-                double rf = yf + (1.0 - Kr) * crf;
-                double bf = yf + (1.0 - Kb) * cbf;
-                double gf = yf - (Kr * (1.0 - Kr) / Kg) * crf
-                                - (Kb * (1.0 - Kb) / Kg) * cbf;
-
-                // Allow super-whites (values > 1.0), but clamp after scaling to prevent uint16_t overflow
-                uint16_t r16, g16, b16;
-
-                if (output_narrow_range) {
-                    r16 = (uint16_t)std::max(0.0, std::min(65535.0, rf * 876.0 * 64.0 + 64.0 * 64.0));
-                    g16 = (uint16_t)std::max(0.0, std::min(65535.0, gf * 876.0 * 64.0 + 64.0 * 64.0));
-                    b16 = (uint16_t)std::max(0.0, std::min(65535.0, bf * 876.0 * 64.0 + 64.0 * 64.0));
-                } else {
-                    r16 = (uint16_t)std::max(0.0, std::min(65535.0, rf * 65535.0));
-                    g16 = (uint16_t)std::max(0.0, std::min(65535.0, gf * 65535.0));
-                    b16 = (uint16_t)std::max(0.0, std::min(65535.0, bf * 65535.0));
-                }
-
-                int pixel_idx = (y * width + x + i) * 3;
-                dst[pixel_idx + 0] = r16;
-                dst[pixel_idx + 1] = g16;
-                dst[pixel_idx + 2] = b16;
-            }
-        }
-    }
-
-    return result;
+py::array_t<uint16_t> yuv10_to_rgb_uint16(py::array_t<uint8_t> yuv_array, int width, int height,
+                                          DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                          bool input_narrow_range = true, bool output_narrow_range = false,
+                                          int row_bytes = -1) {
+    return yCbCr422ToRgb<uint16_t>(yuv_array, width, height, matrix, input_narrow_range, row_bytes,
+                                   YCbCr422Layout::V210, uint16Store(output_narrow_range));
 }
 
-py::array_t<float> yuv10_to_rgb_float(py::array_t<uint8_t> yuv_array, int width, int height, DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709, bool input_narrow_range = true, int row_bytes = -1) {
-    auto buf = yuv_array.request();
-
-    if (buf.ndim != 1) {
-        throw std::runtime_error("Input array must be 1D v210 format");
-    }
-
-    // Calculate row bytes if not provided (for backwards compatibility)
-    if (row_bytes < 0) {
-        row_bytes = ((width + 47) / 48) * 128;
-    }
-
-    long expected_size = row_bytes * height;
-    if (buf.size < expected_size) {
-        throw std::runtime_error("Input array size too small for v210 format");
-    }
-
-    auto result = py::array_t<float>({height, width, 3});
-    auto res_buf = result.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    float* dst = static_cast<float*>(res_buf.ptr);
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        const uint32_t* src = reinterpret_cast<const uint32_t*>(src_base + y * row_bytes);
-        for (int x = 0; x < width; x += 6) {
-            int groupIndex = (x / 6) * 4;
-            const uint32_t* group = src + groupIndex;
-
-            uint32_t d0 = group[0];
-            uint32_t d1 = group[1];
-            uint32_t d2 = group[2];
-            uint32_t d3 = group[3];
-
-            for (int i = 0; i < 6 && (x + i) < width; i++) {
-                uint16_t y_val, cb_val, cr_val;
-
-                switch (i) {
-                    case 0:
-                        y_val = (d0 >> 10) & 0x3FF;
-                        cb_val = d0 & 0x3FF;
-                        cr_val = (d0 >> 20) & 0x3FF;
-                        break;
-                    case 1:
-                        y_val = d1 & 0x3FF;
-                        cb_val = d0 & 0x3FF;
-                        cr_val = (d0 >> 20) & 0x3FF;
-                        break;
-                    case 2:
-                        y_val = (d1 >> 20) & 0x3FF;
-                        cb_val = (d1 >> 10) & 0x3FF;
-                        cr_val = d2 & 0x3FF;
-                        break;
-                    case 3:
-                        y_val = (d2 >> 10) & 0x3FF;
-                        cb_val = (d1 >> 10) & 0x3FF;
-                        cr_val = d2 & 0x3FF;
-                        break;
-                    case 4:
-                        y_val = d3 & 0x3FF;
-                        cb_val = (d2 >> 20) & 0x3FF;
-                        cr_val = (d3 >> 10) & 0x3FF;
-                        break;
-                    case 5:
-                        y_val = (d3 >> 20) & 0x3FF;
-                        cb_val = (d2 >> 20) & 0x3FF;
-                        cr_val = (d3 >> 10) & 0x3FF;
-                        break;
-                }
-
-                // Normalise Y to 0..1 and Cb/Cr to -1..+1
-                double yf, cbf, crf;
-                if (input_narrow_range) {
-                    yf  = (y_val  -  64.0) / 876.0;
-                    cbf = (cb_val - 512.0) / 448.0;
-                    crf = (cr_val - 512.0) / 448.0;
-                } else {
-                    yf  =  y_val           / 1023.0;
-                    cbf = (cb_val - 512.0) * 2.0 / 1023.0;
-                    crf = (cr_val - 512.0) * 2.0 / 1023.0;
-                }
-
-                // YCbCr -> RGB ((1-Kr) form, chroma in -1..+1)
-                double rf = yf + (1.0 - Kr) * crf;
-                double bf = yf + (1.0 - Kb) * cbf;
-                double gf = yf - (Kr * (1.0 - Kr) / Kg) * crf
-                                - (Kb * (1.0 - Kb) / Kg) * cbf;
-
-                // Allow super-whites: values > 1.0 are valid for super-white content
-                int pixel_idx = (y * width + x + i) * 3;
-                dst[pixel_idx + 0] = static_cast<float>(rf);
-                dst[pixel_idx + 1] = static_cast<float>(gf);
-                dst[pixel_idx + 2] = static_cast<float>(bf);
-            }
-        }
-    }
-
-    return result;
+py::array_t<float> yuv10_to_rgb_float(py::array_t<uint8_t> yuv_array, int width, int height,
+                                      DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                      bool input_narrow_range = true, int row_bytes = -1) {
+    return yCbCr422ToRgb<float>(yuv_array, width, height, matrix, input_narrow_range, row_bytes,
+                                YCbCr422Layout::V210, storeFloat);
 }
 
 py::dict unpack_v210(py::array_t<uint8_t> yuv_array, int width, int height, int row_bytes = -1) {
@@ -874,504 +792,43 @@ py::dict unpack_v210(py::array_t<uint8_t> yuv_array, int width, int height, int 
     return result;
 }
 
-// YUV8 (2vuy) to RGB conversion functions
 py::array_t<uint16_t> yuv8_to_rgb_uint16(py::array_t<uint8_t> yuv_array, int width, int height,
                                           DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
-                                          bool input_narrow_range = true, bool output_narrow_range = false, int row_bytes = -1) {
-    auto buf = yuv_array.request();
-
-    if (buf.ndim != 1) {
-        throw std::runtime_error("Input array must be 1D 2vuy format");
-    }
-
-    // Calculate row bytes if not provided (for backwards compatibility)
-    if (row_bytes < 0) {
-        row_bytes = width * 2;
-    }
-
-    long expected_size = row_bytes * height;
-    if (buf.size < expected_size) {
-        throw std::runtime_error("Input array size too small for 2vuy format");
-    }
-
-    auto rgb_array = py::array_t<uint16_t>({height, width, 3});
-    auto rgb_buf = rgb_array.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint16_t* rgb_dst = static_cast<uint16_t*>(rgb_buf.ptr);
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    // Output 16-bit range (narrow = 64<<6 .. 940<<6, full = 0..65535)
-    double out_min, out_range;
-    if (output_narrow_range) {
-        out_min = 64.0 * 64.0;       // 4096
-        out_range = 876.0 * 64.0;    // 56064
-    } else {
-        out_min = 0.0;
-        out_range = 65535.0;
-    }
-
-    for (int y = 0; y < height; y++) {
-        const uint8_t* src = src_base + y * row_bytes;
-        for (int x = 0; x < width; x += 2) {
-            int row_idx = x * 2;
-
-            uint8_t u_byte = src[row_idx];
-            uint8_t y0_byte = src[row_idx + 1];
-            uint8_t v_byte = src[row_idx + 2];
-            uint8_t y1_byte = src[row_idx + 3];
-
-            // Normalise Y to 0..1 and Cb/Cr to -1..+1
-            double y0, y1, cbf, crf;
-            if (input_narrow_range) {
-                // Y: 16..235 (range 219); Cb/Cr: 16..240 (±112 from 128)
-                y0  = (y0_byte - 16.0)  / 219.0;
-                y1  = (y1_byte - 16.0)  / 219.0;
-                cbf = (u_byte  - 128.0) / 112.0;
-                crf = (v_byte  - 128.0) / 112.0;
-            } else {
-                y0  =  y0_byte           / 255.0;
-                y1  =  y1_byte           / 255.0;
-                cbf = (u_byte  - 128.0) * 2.0 / 255.0;
-                crf = (v_byte  - 128.0) * 2.0 / 255.0;
-            }
-
-            // YCbCr -> RGB ((1-Kr) form, chroma in -1..+1)
-            double r_off = (1.0 - Kr) * crf;
-            double b_off = (1.0 - Kb) * cbf;
-            double g_off = - (Kr * (1.0 - Kr) / Kg) * crf
-                            - (Kb * (1.0 - Kb) / Kg) * cbf;
-
-            int pixel0_idx = (y * width + x) * 3;
-            rgb_dst[pixel0_idx]     = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y0 + r_off) * out_range + out_min)));
-            rgb_dst[pixel0_idx + 1] = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y0 + g_off) * out_range + out_min)));
-            rgb_dst[pixel0_idx + 2] = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y0 + b_off) * out_range + out_min)));
-
-            if (x + 1 < width) {
-                int pixel1_idx = (y * width + x + 1) * 3;
-                rgb_dst[pixel1_idx]     = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y1 + r_off) * out_range + out_min)));
-                rgb_dst[pixel1_idx + 1] = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y1 + g_off) * out_range + out_min)));
-                rgb_dst[pixel1_idx + 2] = static_cast<uint16_t>(std::max(0.0, std::min(65535.0, (y1 + b_off) * out_range + out_min)));
-            }
-        }
-    }
-
-    return rgb_array;
+                                          bool input_narrow_range = true, bool output_narrow_range = false,
+                                          int row_bytes = -1) {
+    return yCbCr422ToRgb<uint16_t>(yuv_array, width, height, matrix, input_narrow_range, row_bytes,
+                                   YCbCr422Layout::TwoVuy, uint16Store(output_narrow_range));
 }
 
 py::array_t<float> yuv8_to_rgb_float(py::array_t<uint8_t> yuv_array, int width, int height,
-                                       DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
-                                       bool input_narrow_range = true, int row_bytes = -1) {
-    auto buf = yuv_array.request();
-
-    if (buf.ndim != 1) {
-        throw std::runtime_error("Input array must be 1D 2vuy format");
-    }
-
-    // Calculate row bytes if not provided (for backwards compatibility)
-    if (row_bytes < 0) {
-        row_bytes = width * 2;
-    }
-
-    long expected_size = row_bytes * height;
-    if (buf.size < expected_size) {
-        throw std::runtime_error("Input array size too small for 2vuy format");
-    }
-
-    auto rgb_array = py::array_t<float>({height, width, 3});
-    auto rgb_buf = rgb_array.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    float* rgb_dst = static_cast<float*>(rgb_buf.ptr);
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        const uint8_t* src = src_base + y * row_bytes;
-        for (int x = 0; x < width; x += 2) {
-            int row_idx = x * 2;
-
-            uint8_t u_byte = src[row_idx];
-            uint8_t y0_byte = src[row_idx + 1];
-            uint8_t v_byte = src[row_idx + 2];
-            uint8_t y1_byte = src[row_idx + 3];
-
-            // Normalise Y to 0..1 and Cb/Cr to -1..+1
-            double y0, y1, cbf, crf;
-            if (input_narrow_range) {
-                // Y: 16..235 (range 219); Cb/Cr: 16..240 (±112 from 128)
-                y0  = (y0_byte - 16.0)  / 219.0;
-                y1  = (y1_byte - 16.0)  / 219.0;
-                cbf = (u_byte  - 128.0) / 112.0;
-                crf = (v_byte  - 128.0) / 112.0;
-            } else {
-                y0  =  y0_byte           / 255.0;
-                y1  =  y1_byte           / 255.0;
-                cbf = (u_byte  - 128.0) * 2.0 / 255.0;
-                crf = (v_byte  - 128.0) * 2.0 / 255.0;
-            }
-
-            // YCbCr -> RGB ((1-Kr) form, chroma in -1..+1)
-            double r_off = (1.0 - Kr) * crf;
-            double b_off = (1.0 - Kb) * cbf;
-            double g_off = - (Kr * (1.0 - Kr) / Kg) * crf
-                            - (Kb * (1.0 - Kb) / Kg) * cbf;
-
-            // Allow super-whites: values > 1.0 are valid for super-white content
-            int pixel0_idx = (y * width + x) * 3;
-            rgb_dst[pixel0_idx]     = static_cast<float>(y0 + r_off);
-            rgb_dst[pixel0_idx + 1] = static_cast<float>(y0 + g_off);
-            rgb_dst[pixel0_idx + 2] = static_cast<float>(y0 + b_off);
-
-            if (x + 1 < width) {
-                int pixel1_idx = (y * width + x + 1) * 3;
-                rgb_dst[pixel1_idx]     = static_cast<float>(y1 + r_off);
-                rgb_dst[pixel1_idx + 1] = static_cast<float>(y1 + g_off);
-                rgb_dst[pixel1_idx + 2] = static_cast<float>(y1 + b_off);
-            }
-        }
-    }
-
-    return rgb_array;
+                                     DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                     bool input_narrow_range = true, int row_bytes = -1) {
+    return yCbCr422ToRgb<float>(yuv_array, width, height, matrix, input_narrow_range, row_bytes,
+                                YCbCr422Layout::TwoVuy, storeFloat);
 }
 
-// RGB to YUV8 (2vuy) conversion functions
 py::array_t<uint8_t> rgb_uint8_to_yuv8(py::array_t<uint8_t> rgb_array, int width, int height,
-                                        DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
-                                        bool input_narrow_range = false, bool output_narrow_range = true) {
-    auto buf = rgb_array.request();
-
-    if (buf.ndim != 3 || buf.shape[2] != 3) {
-        throw std::runtime_error("Input array must be HxWx3 RGB format");
-    }
-
-    if (buf.shape[0] != height || buf.shape[1] != width) {
-        throw std::runtime_error("Array dimensions don't match specified width/height");
-    }
-
-    // 2vuy format: 2 bytes per pixel (4:2:2 chroma subsampling)
-    int row_bytes = width * 2;
-    auto result = py::array_t<uint8_t>(height * row_bytes);
-    auto res_buf = result.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint8_t* dst = static_cast<uint8_t*>(res_buf.ptr);
-
-    // Get strides in bytes
-    ssize_t stride_y = buf.strides[0];
-    ssize_t stride_x = buf.strides[1];
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x += 2) {
-            double cb_temp[2], cr_temp[2];   // chroma in -1..+1
-            uint8_t y_values[2];
-
-            // Convert RGB to YCbCr for 2 pixels
-            for (int i = 0; i < 2; i++) {
-                int pixel_x = x + i;
-                if (pixel_x < width) {
-                    const uint8_t* pixel = src_base + y * stride_y + pixel_x * stride_x;
-                    uint8_t r = pixel[0];
-                    uint8_t g = pixel[1];
-                    uint8_t b = pixel[2];
-
-                    double rf, gf, bf;
-                    if (input_narrow_range) {
-                        rf = (r - 16) / 219.0;
-                        gf = (g - 16) / 219.0;
-                        bf = (b - 16) / 219.0;
-                    } else {
-                        rf = r / 255.0;
-                        gf = g / 255.0;
-                        bf = b / 255.0;
-                    }
-
-                    // RGB -> YCbCr ((1-Kr) form, chroma in -1..+1)
-                    double yf  = Kr * rf + Kg * gf + Kb * bf;
-                    double cbf = (bf - yf) / (1.0 - Kb);
-                    double crf = (rf - yf) / (1.0 - Kr);
-
-                    int y8;
-                    if (output_narrow_range) {
-                        y8 = (int)(yf * 219.0 + 16.0 + 0.5);
-                    } else {
-                        y8 = (int)(yf * 255.0 + 0.5);
-                    }
-                    // Clamp to byte range, allowing super-blacks/super-whites
-                    y8 = (y8 < 0) ? 0 : ((y8 > 255) ? 255 : y8);
-                    y_values[i] = (uint8_t)y8;
-                    cb_temp[i] = cbf;
-                    cr_temp[i] = crf;
-                } else {
-                    y_values[i] = output_narrow_range ? 16 : 0;
-                    cb_temp[i] = 0.0;
-                    cr_temp[i] = 0.0;
-                }
-            }
-
-            // Average Cb/Cr samples for 4:2:2 chroma subsampling
-            double cb_avg = (cb_temp[0] + cb_temp[1]) * 0.5;
-            double cr_avg = (cr_temp[0] + cr_temp[1]) * 0.5;
-
-            int cb8, cr8;
-            if (output_narrow_range) {
-                cb8 = (int)(cb_avg * 112.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 112.0 + 128.0 + 0.5);
-            } else {
-                cb8 = (int)(cb_avg * 255.0 / 2.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 255.0 / 2.0 + 128.0 + 0.5);
-            }
-            cb8 = (cb8 < 0) ? 0 : ((cb8 > 255) ? 255 : cb8);
-            cr8 = (cr8 < 0) ? 0 : ((cr8 > 255) ? 255 : cr8);
-
-            // Pack into 2vuy format: U Y0 V Y1
-            int dst_idx = (y * width + x) * 2;
-            dst[dst_idx + 0] = (uint8_t)cb8;
-            dst[dst_idx + 1] = y_values[0];
-            dst[dst_idx + 2] = (uint8_t)cr8;
-            dst[dst_idx + 3] = y_values[1];
-        }
-    }
-
-    return result;
+                                       DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                       bool input_narrow_range = false, bool output_narrow_range = true,
+                                       ChromaFilter chroma_filter = ChromaFilter::Triangle) {
+    return rgbToYCbCr422(rgb_array, width, height, matrix, output_narrow_range, chroma_filter,
+                         YCbCr422Layout::TwoVuy, uint8Normalizer(input_narrow_range));
 }
 
 py::array_t<uint8_t> rgb_uint16_to_yuv8(py::array_t<uint16_t> rgb_array, int width, int height,
-                                         DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
-                                         bool input_narrow_range = false, bool output_narrow_range = true) {
-    auto buf = rgb_array.request();
-
-    if (buf.ndim != 3 || buf.shape[2] != 3) {
-        throw std::runtime_error("Input array must be HxWx3 RGB format");
-    }
-
-    if (buf.shape[0] != height || buf.shape[1] != width) {
-        throw std::runtime_error("Array dimensions don't match specified width/height");
-    }
-
-    // 2vuy format: 2 bytes per pixel (4:2:2 chroma subsampling)
-    int row_bytes = width * 2;
-    auto result = py::array_t<uint8_t>(height * row_bytes);
-    auto res_buf = result.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint8_t* dst = static_cast<uint8_t*>(res_buf.ptr);
-
-    // Get strides in bytes
-    ssize_t stride_y = buf.strides[0];
-    ssize_t stride_x = buf.strides[1];
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x += 2) {
-            double cb_temp[2], cr_temp[2];   // chroma in -1..+1
-            uint8_t y_values[2];
-
-            // Convert RGB to YCbCr for 2 pixels
-            for (int i = 0; i < 2; i++) {
-                int pixel_x = x + i;
-                if (pixel_x < width) {
-                    const uint16_t* pixel = reinterpret_cast<const uint16_t*>(
-                        src_base + y * stride_y + pixel_x * stride_x);
-                    uint16_t r = pixel[0];
-                    uint16_t g = pixel[1];
-                    uint16_t b = pixel[2];
-
-                    double rf, gf, bf;
-                    if (input_narrow_range) {
-                        rf = (r - (64 << 6)) / (double)(876 << 6);
-                        gf = (g - (64 << 6)) / (double)(876 << 6);
-                        bf = (b - (64 << 6)) / (double)(876 << 6);
-                    } else {
-                        rf = r / 65535.0;
-                        gf = g / 65535.0;
-                        bf = b / 65535.0;
-                    }
-
-                    // RGB -> YCbCr ((1-Kr) form, chroma in -1..+1)
-                    double yf  = Kr * rf + Kg * gf + Kb * bf;
-                    double cbf = (bf - yf) / (1.0 - Kb);
-                    double crf = (rf - yf) / (1.0 - Kr);
-
-                    int y8;
-                    if (output_narrow_range) {
-                        y8 = (int)(yf * 219.0 + 16.0 + 0.5);
-                    } else {
-                        y8 = (int)(yf * 255.0 + 0.5);
-                    }
-                    // Clamp to byte range, allowing super-blacks/super-whites
-                    y8 = (y8 < 0) ? 0 : ((y8 > 255) ? 255 : y8);
-                    y_values[i] = (uint8_t)y8;
-                    cb_temp[i] = cbf;
-                    cr_temp[i] = crf;
-                } else {
-                    y_values[i] = output_narrow_range ? 16 : 0;
-                    cb_temp[i] = 0.0;
-                    cr_temp[i] = 0.0;
-                }
-            }
-
-            // Average Cb/Cr samples for 4:2:2 chroma subsampling
-            double cb_avg = (cb_temp[0] + cb_temp[1]) * 0.5;
-            double cr_avg = (cr_temp[0] + cr_temp[1]) * 0.5;
-
-            int cb8, cr8;
-            if (output_narrow_range) {
-                cb8 = (int)(cb_avg * 112.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 112.0 + 128.0 + 0.5);
-            } else {
-                cb8 = (int)(cb_avg * 255.0 / 2.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 255.0 / 2.0 + 128.0 + 0.5);
-            }
-            cb8 = (cb8 < 0) ? 0 : ((cb8 > 255) ? 255 : cb8);
-            cr8 = (cr8 < 0) ? 0 : ((cr8 > 255) ? 255 : cr8);
-
-            // Pack into 2vuy format: U Y0 V Y1
-            int dst_idx = (y * width + x) * 2;
-            dst[dst_idx + 0] = (uint8_t)cb8;
-            dst[dst_idx + 1] = y_values[0];
-            dst[dst_idx + 2] = (uint8_t)cr8;
-            dst[dst_idx + 3] = y_values[1];
-        }
-    }
-
-    return result;
+                                        DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                        bool input_narrow_range = false, bool output_narrow_range = true,
+                                        ChromaFilter chroma_filter = ChromaFilter::Triangle) {
+    return rgbToYCbCr422(rgb_array, width, height, matrix, output_narrow_range, chroma_filter,
+                         YCbCr422Layout::TwoVuy, uint16Normalizer(input_narrow_range));
 }
 
 py::array_t<uint8_t> rgb_float_to_yuv8(py::array_t<float> rgb_array, int width, int height,
-                                        DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
-                                        bool output_narrow_range = true) {
-    auto buf = rgb_array.request();
-
-    if (buf.ndim != 3 || buf.shape[2] != 3) {
-        throw std::runtime_error("Input array must be HxWx3 RGB format");
-    }
-
-    if (buf.shape[0] != height || buf.shape[1] != width) {
-        throw std::runtime_error("Array dimensions don't match specified width/height");
-    }
-
-    // 2vuy format: 2 bytes per pixel (4:2:2 chroma subsampling)
-    int row_bytes = width * 2;
-    auto result = py::array_t<uint8_t>(height * row_bytes);
-    auto res_buf = result.request();
-
-    const uint8_t* src_base = static_cast<const uint8_t*>(buf.ptr);
-    uint8_t* dst = static_cast<uint8_t*>(res_buf.ptr);
-
-    // Get strides in bytes
-    ssize_t stride_y = buf.strides[0];
-    ssize_t stride_x = buf.strides[1];
-
-    // Matrix coefficients: Y = Kr*R + Kg*G + Kb*B
-    double Kr, Kb;
-    switch (matrix) {
-        case DeckLinkOutput::Matrix::Rec601:  Kr = 0.299;  Kb = 0.114;  break;
-        case DeckLinkOutput::Matrix::Rec2020: Kr = 0.2627; Kb = 0.0593; break;
-        case DeckLinkOutput::Matrix::Rec709:
-        default:                             Kr = 0.2126; Kb = 0.0722; break;
-    }
-    double Kg = 1.0 - Kr - Kb;
-
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x += 2) {
-            double cb_temp[2], cr_temp[2];   // chroma in -1..+1
-            uint8_t y_values[2];
-
-            // Convert RGB to YCbCr for 2 pixels
-            for (int i = 0; i < 2; i++) {
-                int pixel_x = x + i;
-                if (pixel_x < width) {
-                    const float* pixel = reinterpret_cast<const float*>(
-                        src_base + y * stride_y + pixel_x * stride_x);
-                    double rf = pixel[0];
-                    double gf = pixel[1];
-                    double bf = pixel[2];
-
-                    // RGB -> YCbCr ((1-Kr) form, chroma in -1..+1)
-                    double yf  = Kr * rf + Kg * gf + Kb * bf;
-                    double cbf = (bf - yf) / (1.0 - Kb);
-                    double crf = (rf - yf) / (1.0 - Kr);
-
-                    int y8;
-                    if (output_narrow_range) {
-                        y8 = (int)(yf * 219.0 + 16.0 + 0.5);
-                    } else {
-                        y8 = (int)(yf * 255.0 + 0.5);
-                    }
-                    // Clamp to byte range, allowing super-blacks/super-whites
-                    y8 = (y8 < 0) ? 0 : ((y8 > 255) ? 255 : y8);
-                    y_values[i] = (uint8_t)y8;
-                    cb_temp[i] = cbf;
-                    cr_temp[i] = crf;
-                } else {
-                    y_values[i] = output_narrow_range ? 16 : 0;
-                    cb_temp[i] = 0.0;
-                    cr_temp[i] = 0.0;
-                }
-            }
-
-            // Average Cb/Cr samples for 4:2:2 chroma subsampling
-            double cb_avg = (cb_temp[0] + cb_temp[1]) * 0.5;
-            double cr_avg = (cr_temp[0] + cr_temp[1]) * 0.5;
-
-            int cb8, cr8;
-            if (output_narrow_range) {
-                cb8 = (int)(cb_avg * 112.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 112.0 + 128.0 + 0.5);
-            } else {
-                cb8 = (int)(cb_avg * 255.0 / 2.0 + 128.0 + 0.5);
-                cr8 = (int)(cr_avg * 255.0 / 2.0 + 128.0 + 0.5);
-            }
-            cb8 = (cb8 < 0) ? 0 : ((cb8 > 255) ? 255 : cb8);
-            cr8 = (cr8 < 0) ? 0 : ((cr8 > 255) ? 255 : cr8);
-
-            // Pack into 2vuy format: U Y0 V Y1
-            int dst_idx = (y * width + x) * 2;
-            dst[dst_idx + 0] = (uint8_t)cb8;
-            dst[dst_idx + 1] = y_values[0];
-            dst[dst_idx + 2] = (uint8_t)cr8;
-            dst[dst_idx + 3] = y_values[1];
-        }
-    }
-
-    return result;
+                                       DeckLinkOutput::Matrix matrix = DeckLinkOutput::Matrix::Rec709,
+                                       bool output_narrow_range = true,
+                                       ChromaFilter chroma_filter = ChromaFilter::Triangle) {
+    return rgbToYCbCr422(rgb_array, width, height, matrix, output_narrow_range, chroma_filter,
+                         YCbCr422Layout::TwoVuy, normalizeFloat);
 }
 
 py::dict unpack_2vuy(py::array_t<uint8_t> yuv_array, int width, int height, int row_bytes = -1) {
@@ -2058,6 +1515,12 @@ PYBIND11_MODULE(decklink_io, m) {
         .value("PQ", DeckLinkOutput::Eotf::PQ)
         .value("HLG", DeckLinkOutput::Eotf::HLG);
 
+    py::enum_<ChromaFilter>(m, "ChromaFilter")
+        .value("Box", ChromaFilter::Box)
+        .value("Triangle", ChromaFilter::Triangle)
+        .value("LeGall53", ChromaFilter::LeGall53)
+        .value("Point", ChromaFilter::Point);
+
     py::enum_<DeckLinkInput::InputConnection>(m, "InputConnection")
         .value("SDI", DeckLinkInput::InputConnection::SDI)
         .value("HDMI", DeckLinkInput::InputConnection::HDMI)
@@ -2180,13 +1643,15 @@ PYBIND11_MODULE(decklink_io, m) {
           py::arg("rgb_array"), py::arg("width"), py::arg("height"),
           py::arg("matrix") = DeckLinkOutput::Matrix::Rec709,
           py::arg("input_narrow_range") = false,
-          py::arg("output_narrow_range") = true);
+          py::arg("output_narrow_range") = true,
+          py::arg("chroma_filter") = ChromaFilter::Triangle);
 
     m.def("rgb_float_to_yuv10", &rgb_float_to_yuv10,
           "Convert R'G'B' float numpy array to 10-bit Y'CbCr v210 format",
           py::arg("rgb_array"), py::arg("width"), py::arg("height"),
           py::arg("matrix") = DeckLinkOutput::Matrix::Rec709,
-          py::arg("output_narrow_range") = true);
+          py::arg("output_narrow_range") = true,
+          py::arg("chroma_filter") = ChromaFilter::Triangle);
 
     m.def("rgb_uint16_to_rgb10", &rgb_uint16_to_rgb10,
           "Convert R'G'B' uint16 numpy array to 10-bit R'G'B' r210 format",
@@ -2249,20 +1714,23 @@ PYBIND11_MODULE(decklink_io, m) {
           py::arg("rgb_array"), py::arg("width"), py::arg("height"),
           py::arg("matrix") = DeckLinkOutput::Matrix::Rec709,
           py::arg("input_narrow_range") = false,
-          py::arg("output_narrow_range") = true);
+          py::arg("output_narrow_range") = true,
+          py::arg("chroma_filter") = ChromaFilter::Triangle);
 
     m.def("rgb_uint16_to_yuv8", &rgb_uint16_to_yuv8,
           "Convert R'G'B' uint16 numpy array to 8-bit Y'CbCr 2vuy format",
           py::arg("rgb_array"), py::arg("width"), py::arg("height"),
           py::arg("matrix") = DeckLinkOutput::Matrix::Rec709,
           py::arg("input_narrow_range") = false,
-          py::arg("output_narrow_range") = true);
+          py::arg("output_narrow_range") = true,
+          py::arg("chroma_filter") = ChromaFilter::Triangle);
 
     m.def("rgb_float_to_yuv8", &rgb_float_to_yuv8,
           "Convert R'G'B' float numpy array to 8-bit Y'CbCr 2vuy format",
           py::arg("rgb_array"), py::arg("width"), py::arg("height"),
           py::arg("matrix") = DeckLinkOutput::Matrix::Rec709,
-          py::arg("output_narrow_range") = true);
+          py::arg("output_narrow_range") = true,
+          py::arg("chroma_filter") = ChromaFilter::Triangle);
 
     m.def("unpack_2vuy", &unpack_2vuy,
           "Unpack 8-bit Y'CbCr 2vuy format to separate Y', Cb, Cr arrays (returns dict with 'y', 'cb', 'cr' keys)",
