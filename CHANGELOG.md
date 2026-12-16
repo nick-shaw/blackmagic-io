@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The nine Y'CbCr ↔ R'G'B' conversion functions now share one implementation per direction (internal; no change to luma or range handling).
 - Y'CbCr loopback tests now compare the capture against the sent frame decoded in software, so they require the loopback to reproduce every code value instead of allowing chroma error at bar edges. `test_hdmi_bgra_ycbcr_source.py`, where the SDK reconstructs the chroma, compares only pixels away from bar edges.
 
+- Documented that capture returns the next frame to arrive after the call, discarding any frame that arrived while the caller was busy. Capture also discards a waiting frame when it restarts or the input format changes (defensive; no observable change).
+
 ### Fixed
 - Captured high-frame-rate timecode (HFRTC, SMPTE ST 12-3) is no longer corrupted. Its 0–59 frame count was being folded as if it were 0–29 VITC/LTC, so frames in the first half of each second read double their true value. Only devices that read HFRTC were affected; VITC/LTC at 50p/60p is unchanged.
 - A capture signal already in 1080p29.97 when capture starts is now reported correctly. The driver only signals a format change when the input differs from the mode capture starts in, so for that one format `get_detected_format()` and the captured frame's mode kept the defaults (1080p25). A new loopback test in `tests/test_loopback.py` checks the detected mode for both the startup mode and a format change.

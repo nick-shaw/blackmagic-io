@@ -181,6 +181,7 @@ bool DeckLinkInput::startCapture(PixelFormat format)
 
     m_currentSettings.format = format;
     m_formatDetected = false;
+    discardPendingFrame();
 
     BMDPixelFormat bmdPixelFormat;
     switch (format) {
@@ -250,7 +251,9 @@ bool DeckLinkInput::captureFrame(CapturedFrame& frame, int timeoutMs)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    m_frameReceived = false;
+    // Only a frame that arrives after this call is returned, so the frame
+    // cannot predate anything the caller did before asking for it.
+    discardPendingFrame();
 
     std::unique_lock<std::mutex> lock(m_frameMutex);
     auto remainingTime = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -269,6 +272,8 @@ bool DeckLinkInput::captureFrame(CapturedFrame& frame, int timeoutMs)
     }
 
     frame = std::move(m_lastFrame);
+    m_lastFrame.valid = false;
+    m_frameReceived = false;
     return true;
 }
 
@@ -451,6 +456,7 @@ void DeckLinkInput::onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDet
     }
 
     recordDisplayMode(newDisplayMode, detectedFormat);
+    discardPendingFrame();
     m_formatDetected = true;
 
     if (m_deckLinkInput) {
@@ -462,6 +468,13 @@ void DeckLinkInput::onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDet
         m_deckLinkInput->FlushStreams();
         m_deckLinkInput->StartStreams();
     }
+}
+
+void DeckLinkInput::discardPendingFrame()
+{
+    std::lock_guard<std::mutex> lock(m_frameMutex);
+    m_lastFrame.valid = false;
+    m_frameReceived = false;
 }
 
 void DeckLinkInput::recordDisplayMode(IDeckLinkDisplayMode* displayMode, PixelFormat format)

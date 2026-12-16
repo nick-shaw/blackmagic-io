@@ -120,4 +120,5 @@ private:
     void onFrameArrived(IDeckLinkVideoInputFrame* videoFrame);
     void onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDetectedVideoInputFormatFlags detectedSignalFlags);
     void recordDisplayMode(IDeckLinkDisplayMode* displayMode, PixelFormat format);
+    void discardPendingFrame();
 };

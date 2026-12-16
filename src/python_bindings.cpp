@@ -1831,7 +1831,10 @@ PYBIND11_MODULE(decklink_io, m) {
              py::arg("device_index") = 0, py::arg("input_connection") = py::none())
         .def("start_capture", &DeckLinkInput::startCapture, "Start capturing with specified or auto-detected format",
              py::arg("format") = DeckLink::PixelFormat::Format10BitYUV)
-        .def("capture_frame", &DeckLinkInput::captureFrame, "Capture a single frame",
+        .def("capture_frame", &DeckLinkInput::captureFrame,
+             "Capture the next frame to arrive after this call. A frame that arrived earlier, "
+             "while the caller was busy, is discarded, so a capture loop slower than the frame "
+             "rate skips frames.",
              py::arg("frame"), py::arg("timeout_ms") = 5000)
         .def("stop_capture", &DeckLinkInput::stopCapture, "Stop video capture")
         .def("cleanup", &DeckLinkInput::cleanup, "Cleanup and release resources")

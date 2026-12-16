@@ -911,6 +911,11 @@ class BlackmagicInput:
     This class provides simplified video capture with automatic format detection
     and conversion to R'G'B' float arrays.
 
+    Every capture_frame_* method returns the next frame to arrive after the
+    call; a frame that arrived earlier, while the caller was busy, is
+    discarded. The result therefore never predates anything done before the
+    call, but a capture loop slower than the frame rate skips frames.
+
     Usage:
         with BlackmagicInput() as input:
             input.initialize()

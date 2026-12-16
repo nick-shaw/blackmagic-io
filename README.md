@@ -391,6 +391,8 @@ Create test patterns for display testing and calibration.
 
 Convenient Python wrapper for video capture operations.
 
+Every `capture_frame_*` method returns the next frame to arrive after the call. A frame that arrived earlier, while the caller was busy, is discarded, so the result never predates anything done before the call (such as changing a loopback output). A capture loop that takes longer than one frame period per iteration therefore skips frames.
+
 #### Methods
 
 **`get_available_devices() -> List[str]`**
@@ -738,7 +740,7 @@ Start capturing with specified or auto-detected format.
 Use `PixelFormat.Format8BitBGRA` for preview workflows where 8-bit precision is acceptable. This avoids expensive colorspace conversions and enables real-time capture (achievable frame rate is system-dependent).
 
 **`capture_frame(frame, timeout_ms=5000) -> bool`**
-Capture a single frame.
+Capture the next frame to arrive after the call. A frame that arrived earlier, while the caller was busy, is discarded, so the result never predates anything done before the call (such as changing a loopback output). A capture loop that takes longer than one frame period per iteration therefore skips frames.
 - `frame`: CapturedFrame object to populate
 - `timeout_ms`: Timeout in milliseconds (default: 5000)
 - Returns: True if successful
