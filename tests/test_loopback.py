@@ -118,6 +118,52 @@ def _captured_to_rgb_float(captured_frame):
 
 
 @pytest.mark.parametrize(
+    "display_mode",
+    [
+        # Capture starts in 1080p29.97, so the driver raises no format change
+        # for it; 1080p25 goes through the format-change path for comparison.
+        decklink_io.DisplayMode.HD1080p2997,
+        decklink_io.DisplayMode.HD1080p25,
+    ],
+    ids=["1080p29.97 (startup mode)", "1080p25 (format change)"],
+)
+def test_detected_format_loopback(decklink_devices, display_mode):
+    """Capture reports the incoming display mode, including the startup mode."""
+    output_device, input_device = decklink_devices
+
+    settings = output_device.get_video_settings(display_mode)
+    settings.format = decklink_io.PixelFormat.YUV10
+    width, height = settings.width, settings.height
+
+    assert output_device.setup_output(settings), "Failed to set up output"
+
+    rgb_pattern = create_test_pattern(width, height, pattern="bars") * 0.75
+    frame_data = _build_frame_data(settings.format, rgb_pattern, width, height)
+
+    try:
+        assert output_device.set_frame_data(frame_data), "Failed to set frame data"
+        assert output_device.display_frame(), "Failed to display frame"
+
+        time.sleep(0.5)  # SDI signal lock
+
+        assert input_device.start_capture(), "Failed to start capture"
+        try:
+            captured = decklink_io.CapturedFrame()
+            assert input_device.capture_frame(captured, CAPTURE_TIMEOUT_MS), "Failed to capture frame"
+
+            detected = input_device.get_detected_format()
+            assert detected.mode == display_mode, f"Detected mode {detected.mode}, expected {display_mode}"
+            assert detected.framerate == pytest.approx(settings.framerate), (
+                f"Detected frame rate {detected.framerate}, expected {settings.framerate}"
+            )
+            assert captured.mode == display_mode, f"Captured frame mode {captured.mode}, expected {display_mode}"
+        finally:
+            input_device.stop_capture()
+    finally:
+        output_device.stop_output()
+
+
+@pytest.mark.parametrize(
     "pixel_format, format_name",
     PIXEL_FORMATS,
     ids=[p[1] for p in PIXEL_FORMATS],

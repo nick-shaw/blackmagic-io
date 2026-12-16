@@ -93,6 +93,8 @@ public:
 private:
     friend class DeckLinkInputCallback;
 
+    static constexpr BMDDisplayMode kCaptureStartupMode = bmdModeHD1080p2997;
+
     IDeckLink* m_deckLink;
     IDeckLinkInput* m_deckLinkInput;
     IDeckLinkConfiguration* m_deckLinkConfiguration;
@@ -117,4 +119,5 @@ private:
 
     void onFrameArrived(IDeckLinkVideoInputFrame* videoFrame);
     void onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDetectedVideoInputFormatFlags detectedSignalFlags);
+    void recordDisplayMode(IDeckLinkDisplayMode* displayMode, PixelFormat format);
 };

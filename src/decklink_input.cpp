@@ -204,8 +204,19 @@ bool DeckLinkInput::startCapture(PixelFormat format)
             return false;
     }
 
+    // The SDK raises a format change only when the signal differs from the
+    // enabled mode, so a signal already in the startup mode is never reported
+    // through onFormatChanged; record the startup mode as detected up front.
+    IDeckLinkDisplayMode* startupDisplayMode = nullptr;
+    if (m_deckLinkInput->GetDisplayMode(kCaptureStartupMode, &startupDisplayMode) != S_OK) {
+        std::cerr << "Could not get startup display mode" << std::endl;
+        return false;
+    }
+    recordDisplayMode(startupDisplayMode, format);
+    startupDisplayMode->Release();
+
     if (m_deckLinkInput->EnableVideoInput(
-            bmdModeHD1080p2997,
+            kCaptureStartupMode,
             bmdPixelFormat,
             bmdVideoInputEnableFormatDetection) != S_OK) {
         std::cerr << "Could not enable video input with format detection" << std::endl;
@@ -419,42 +430,28 @@ void DeckLinkInput::onFrameArrived(IDeckLinkVideoInputFrame* videoFrame)
 void DeckLinkInput::onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDetectedVideoInputFormatFlags detectedSignalFlags)
 {
     BMDPixelFormat pixelFormat;
+    PixelFormat detectedFormat;
 
     if (detectedSignalFlags & bmdDetectedVideoInputRGB444) {
         if (detectedSignalFlags & bmdDetectedVideoInput12BitDepth) {
             pixelFormat = bmdFormat12BitRGBLE;
-            m_detectedSettings.format = PixelFormat::Format12BitRGB;
+            detectedFormat = PixelFormat::Format12BitRGB;
         } else {
             pixelFormat = bmdFormat10BitRGBXLE;
-            m_detectedSettings.format = PixelFormat::Format10BitRGB;
+            detectedFormat = PixelFormat::Format10BitRGB;
         }
     } else {
         if (detectedSignalFlags & bmdDetectedVideoInput8BitDepth) {
             pixelFormat = bmdFormat8BitYUV;
-            m_detectedSettings.format = PixelFormat::Format8BitYUV;
+            detectedFormat = PixelFormat::Format8BitYUV;
         } else {
             pixelFormat = bmdFormat10BitYUV;
-            m_detectedSettings.format = PixelFormat::Format10BitYUV;
+            detectedFormat = PixelFormat::Format10BitYUV;
         }
     }
 
-    {
-        std::lock_guard<std::mutex> lock(m_formatMutex);
-
-        m_detectedSettings.mode = static_cast<DisplayMode>(newDisplayMode->GetDisplayMode());
-        m_detectedSettings.width = newDisplayMode->GetWidth();
-        m_detectedSettings.height = newDisplayMode->GetHeight();
-
-        BMDTimeValue frameDuration;
-        BMDTimeScale timeScale;
-        newDisplayMode->GetFrameRate(&frameDuration, &timeScale);
-        m_detectedSettings.framerate = (double)timeScale / (double)frameDuration;
-
-        m_formatDetected = true;
-    }
-
-    m_currentSettings.format = m_detectedSettings.format;
-    m_currentSettings.mode = m_detectedSettings.mode;
+    recordDisplayMode(newDisplayMode, detectedFormat);
+    m_formatDetected = true;
 
     if (m_deckLinkInput) {
         m_deckLinkInput->PauseStreams();
@@ -465,6 +462,26 @@ void DeckLinkInput::onFormatChanged(IDeckLinkDisplayMode* newDisplayMode, BMDDet
         m_deckLinkInput->FlushStreams();
         m_deckLinkInput->StartStreams();
     }
+}
+
+void DeckLinkInput::recordDisplayMode(IDeckLinkDisplayMode* displayMode, PixelFormat format)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_formatMutex);
+
+        m_detectedSettings.mode = static_cast<DisplayMode>(displayMode->GetDisplayMode());
+        m_detectedSettings.format = format;
+        m_detectedSettings.width = displayMode->GetWidth();
+        m_detectedSettings.height = displayMode->GetHeight();
+
+        BMDTimeValue frameDuration;
+        BMDTimeScale timeScale;
+        displayMode->GetFrameRate(&frameDuration, &timeScale);
+        m_detectedSettings.framerate = (double)timeScale / (double)frameDuration;
+    }
+
+    m_currentSettings.format = format;
+    m_currentSettings.mode = m_detectedSettings.mode;
 }
 
 DeckLinkInput::VideoSettings DeckLinkInput::getDetectedFormat()

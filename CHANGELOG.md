@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Captured high-frame-rate timecode (HFRTC, SMPTE ST 12-3) is no longer corrupted. Its 0–59 frame count was being folded as if it were 0–29 VITC/LTC, so frames in the first half of each second read double their true value. Only devices that read HFRTC were affected; VITC/LTC at 50p/60p is unchanged.
+- A capture signal already in 1080p29.97 when capture starts is now reported correctly. The driver only signals a format change when the input differs from the mode capture starts in, so for that one format `get_detected_format()` and the captured frame's mode kept the defaults (1080p25). A new loopback test in `tests/test_loopback.py` checks the detected mode for both the startup mode and a format change.
 - HDR Static Metadata is now signalled **only for PQ**. Previously every EOTF advertised HDR metadata and answered the mastering-display keys (display primaries, white point, mastering luminance, MaxCLL, MaxFALL), so SDR and HLG signals could carry mastering-display values — most visibly an SDR signal over HDMI arriving with stale or default primaries. Now SDR signals the matrix only, HLG signals EOTF + matrix with no mastering metadata, and PQ carries the full set as before; EOTF and matrix signalling are unchanged. A regression test asserts SDR signals carry no HDR static metadata.
 
 ## [0.18.0b1] - 2026-05-28
