@@ -355,19 +355,27 @@ void DeckLinkInput::onFrameArrived(IDeckLinkVideoInputFrame* videoFrame)
         metadataExt->Release();
     }
 
+    // HFRTC (SMPTE ST 12-3) is requested on its own first because its frame
+    // counter already runs 0-59 and must not be folded. RP188Any would also
+    // return HFRTC first when the device reads it, leaving no way to tell
+    // HFRTC from VITC/LTC; once the HFRTC request has failed, RP188Any can
+    // only return VITC1, VITC2 or LTC.
     IDeckLinkTimecode* timecode = nullptr;
-    if (videoFrame->GetTimecode(bmdTimecodeRP188Any, &timecode) == S_OK && timecode != nullptr) {
+    bool isHighFrameRateTimecode =
+        videoFrame->GetTimecode(bmdTimecodeRP188HighFrameRate, &timecode) == S_OK && timecode != nullptr;
+    if (!isHighFrameRateTimecode) {
+        timecode = nullptr;
+        videoFrame->GetTimecode(bmdTimecodeRP188Any, &timecode);
+    }
+    if (timecode != nullptr) {
         uint8_t hours, minutes, seconds, frames;
         BMDTimecodeFlags tcFlags = timecode->GetFlags();
         if (timecode->GetComponents(&hours, &minutes, &seconds, &frames) == S_OK) {
-            // SMPTE 12M-1 HFR encoding: at >30fps the frame counter stays at
+            // SMPTE ST 12-1 at >30fps (VITC/LTC): the frame counter stays at
             // 0-29 and the field-mark bit serves as the LSB to distinguish the
             // two halves of each frame pair. Combine it so 50p/60p timecode
-            // counts 0-49 / 0-59. The frames < 30 check is a defensive guard:
-            // current BMD SDKs return the unfolded counter (so the guard is
-            // always true on HFR), but it keeps this correct if a future SDK
-            // version or a non-standard source pre-folds the bit and returns
-            // the full 0-59 counter directly.
+            // counts 0-49 / 0-59. The frames < 30 check guards against a
+            // source that pre-folds the bit and sends the full 0-59 counter.
             //
             // Note on threading: m_detectedSettings is written under
             // m_formatMutex in onFormatChanged, but read here without a lock.
@@ -376,7 +384,7 @@ void DeckLinkInput::onFrameArrived(IDeckLinkVideoInputFrame* videoFrame)
             // unlocked read is safe in practice — a torn read can't happen and
             // a transient stale value at most affects the fold decision for a
             // single frame around a format change.
-            if (m_detectedSettings.framerate > 30.0 && frames < 30) {
+            if (!isHighFrameRateTimecode && m_detectedSettings.framerate > 30.0 && frames < 30) {
                 uint8_t fieldMark = (tcFlags & bmdTimecodeFieldMark) ? 1 : 0;
                 frames = static_cast<uint8_t>(frames * 2 + fieldMark);
             }

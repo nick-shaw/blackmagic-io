@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/test_hdr_metadata_loopback.py`: a PQ + Rec.2020 + P3-D65 mastering-display case (the dominant real-world HDR10 combination), and a frame-settling capture helper that flushes transitional frames so a mid-suite colorspace/EOTF change no longer races the capture.
 
 ### Fixed
+- Captured high-frame-rate timecode (HFRTC, SMPTE ST 12-3) is no longer corrupted. Its 0–59 frame count was being folded as if it were 0–29 VITC/LTC, so frames in the first half of each second read double their true value. Only devices that read HFRTC were affected; VITC/LTC at 50p/60p is unchanged.
 - HDR Static Metadata is now signalled **only for PQ**. Previously every EOTF advertised HDR metadata and answered the mastering-display keys (display primaries, white point, mastering luminance, MaxCLL, MaxFALL), so SDR and HLG signals could carry mastering-display values — most visibly an SDR signal over HDMI arriving with stale or default primaries. Now SDR signals the matrix only, HLG signals EOTF + matrix with no mastering metadata, and PQ carries the full set as before; EOTF and matrix signalling are unchanged. A regression test asserts SDR signals carry no HDR static metadata.
 
 ## [0.18.0b1] - 2026-05-28
