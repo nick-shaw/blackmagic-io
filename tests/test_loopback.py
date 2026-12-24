@@ -8,11 +8,11 @@ separately by ``test_hdr_metadata_loopback.py``.
 
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
 
-from blackmagic_io import create_test_pattern
+from antler_io import create_test_pattern
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
 from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, decode_ycbcr
@@ -21,23 +21,23 @@ from _ycbcr_reference import YCBCR_LOOPBACK_TOLERANCE, decode_ycbcr
 pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
 
 
-DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
+DISPLAY_MODE = _decklink.DisplayMode.HD1080p25
 CAPTURE_TIMEOUT_MS = 10000
-YCBCR_FORMATS = (decklink_io.PixelFormat.YUV8, decklink_io.PixelFormat.YUV10)
+YCBCR_FORMATS = (_decklink.PixelFormat.YUV8, _decklink.PixelFormat.YUV10)
 
 # (pixel_format, format_name)
 PIXEL_FORMATS = [
-    (decklink_io.PixelFormat.YUV8,  "8-bit Y'CbCr (2vuy)"),
-    (decklink_io.PixelFormat.YUV10, "10-bit Y'CbCr (v210)"),
-    (decklink_io.PixelFormat.RGB10, "10-bit R'G'B' (R10l)"),
-    (decklink_io.PixelFormat.RGB12, "12-bit R'G'B' (R12L)"),
+    (_decklink.PixelFormat.YUV8,  "8-bit Y'CbCr (2vuy)"),
+    (_decklink.PixelFormat.YUV10, "10-bit Y'CbCr (v210)"),
+    (_decklink.PixelFormat.RGB10, "10-bit R'G'B' (R10l)"),
+    (_decklink.PixelFormat.RGB12, "12-bit R'G'B' (R12L)"),
 ]
 
 
 @pytest.fixture(scope="module")
 def decklink_devices():
-    output_device = decklink_io.DeckLinkOutput()
-    input_device = decklink_io.DeckLinkInput()
+    output_device = _decklink.DeckLinkOutput()
+    input_device = _decklink.DeckLinkInput()
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
     assert input_device.initialize(INPUT_DEVICE_INDEX), "Failed to initialise input device"
     yield output_device, input_device
@@ -47,28 +47,28 @@ def decklink_devices():
 
 def _build_frame_data(pixel_format, rgb_pattern, width, height):
     """Convert the float-RGB test pattern into the target wire format."""
-    if pixel_format == decklink_io.PixelFormat.BGRA:
+    if pixel_format == _decklink.PixelFormat.BGRA:
         rgb_uint8 = np.round(rgb_pattern * 255).astype(np.uint8)
-        return decklink_io.rgb_to_bgra(rgb_uint8, width, height)
-    if pixel_format == decklink_io.PixelFormat.YUV8:
+        return _decklink.rgb_to_bgra(rgb_uint8, width, height)
+    if pixel_format == _decklink.PixelFormat.YUV8:
         rgb_uint8 = np.round(rgb_pattern * 255).astype(np.uint8)
-        return decklink_io.rgb_uint8_to_yuv8(
-            rgb_uint8, width, height, matrix=decklink_io.Matrix.Rec709,
+        return _decklink.rgb_uint8_to_yuv8(
+            rgb_uint8, width, height, matrix=_decklink.Matrix.Rec709,
         )
-    if pixel_format == decklink_io.PixelFormat.YUV10:
+    if pixel_format == _decklink.PixelFormat.YUV10:
         rgb_uint16 = np.round(rgb_pattern * 65535).astype(np.uint16)
-        return decklink_io.rgb_uint16_to_yuv10(
+        return _decklink.rgb_uint16_to_yuv10(
             rgb_uint16, width, height,
-            matrix=decklink_io.Matrix.Rec709,
+            matrix=_decklink.Matrix.Rec709,
             input_narrow_range=False,
             output_narrow_range=True,
         )
-    if pixel_format == decklink_io.PixelFormat.RGB10:
-        return decklink_io.rgb_float_to_rgb10(
+    if pixel_format == _decklink.PixelFormat.RGB10:
+        return _decklink.rgb_float_to_rgb10(
             rgb_pattern, width, height, output_narrow_range=True,
         )
-    if pixel_format == decklink_io.PixelFormat.RGB12:
-        return decklink_io.rgb_float_to_rgb12(
+    if pixel_format == _decklink.PixelFormat.RGB12:
+        return _decklink.rgb_float_to_rgb12(
             rgb_pattern, width, height, output_narrow_range=True,
         )
     raise ValueError(f"Unsupported pixel format: {pixel_format}")
@@ -77,37 +77,37 @@ def _build_frame_data(pixel_format, rgb_pattern, width, height):
 def _captured_to_rgb_float(captured_frame):
     """Convert a captured frame into float RGB for comparison against the source."""
     fmt = captured_frame.format
-    if fmt == decklink_io.PixelFormat.YUV8:
-        return decklink_io.yuv8_to_rgb_float(
+    if fmt == _decklink.PixelFormat.YUV8:
+        return _decklink.yuv8_to_rgb_float(
             np.array(captured_frame.data, dtype=np.uint8),
             captured_frame.width, captured_frame.height,
             matrix=captured_frame.matrix,
             input_narrow_range=True,
             row_bytes=captured_frame.row_bytes,
         )
-    if fmt == decklink_io.PixelFormat.YUV10:
-        return decklink_io.yuv10_to_rgb_float(
+    if fmt == _decklink.PixelFormat.YUV10:
+        return _decklink.yuv10_to_rgb_float(
             np.array(captured_frame.data, dtype=np.uint8),
             captured_frame.width, captured_frame.height,
             matrix=captured_frame.matrix,
             input_narrow_range=True,
             row_bytes=captured_frame.row_bytes,
         )
-    if fmt == decklink_io.PixelFormat.RGB10:
-        return decklink_io.rgb10_to_float(
+    if fmt == _decklink.PixelFormat.RGB10:
+        return _decklink.rgb10_to_float(
             np.array(captured_frame.data, dtype=np.uint8),
             captured_frame.width, captured_frame.height,
             input_narrow_range=True,
             row_bytes=captured_frame.row_bytes,
         )
-    if fmt == decklink_io.PixelFormat.RGB12:
-        return decklink_io.rgb12_to_float(
+    if fmt == _decklink.PixelFormat.RGB12:
+        return _decklink.rgb12_to_float(
             np.array(captured_frame.data, dtype=np.uint8),
             captured_frame.width, captured_frame.height,
             input_narrow_range=True,
             row_bytes=captured_frame.row_bytes,
         )
-    if fmt == decklink_io.PixelFormat.BGRA:
+    if fmt == _decklink.PixelFormat.BGRA:
         bgra = np.frombuffer(captured_frame.data, dtype=np.uint8).reshape(
             (captured_frame.height, captured_frame.width, 4),
         )
@@ -124,8 +124,8 @@ def _captured_to_rgb_float(captured_frame):
     [
         # Capture starts in 1080p29.97, so the driver raises no format change
         # for it; 1080p25 goes through the format-change path for comparison.
-        decklink_io.DisplayMode.HD1080p2997,
-        decklink_io.DisplayMode.HD1080p25,
+        _decklink.DisplayMode.HD1080p2997,
+        _decklink.DisplayMode.HD1080p25,
     ],
     ids=["1080p29.97 (startup mode)", "1080p25 (format change)"],
 )
@@ -134,7 +134,7 @@ def test_detected_format_loopback(decklink_devices, display_mode):
     output_device, input_device = decklink_devices
 
     settings = output_device.get_video_settings(display_mode)
-    settings.format = decklink_io.PixelFormat.YUV10
+    settings.format = _decklink.PixelFormat.YUV10
     width, height = settings.width, settings.height
 
     assert output_device.setup_output(settings), "Failed to set up output"
@@ -150,7 +150,7 @@ def test_detected_format_loopback(decklink_devices, display_mode):
 
         assert input_device.start_capture(), "Failed to start capture"
         try:
-            captured = decklink_io.CapturedFrame()
+            captured = _decklink.CapturedFrame()
             assert input_device.capture_frame(captured, CAPTURE_TIMEOUT_MS), "Failed to capture frame"
 
             detected = input_device.get_detected_format()
@@ -191,7 +191,7 @@ def test_pixel_format_loopback(decklink_devices, pixel_format, format_name):
 
         assert input_device.start_capture(), f"Failed to start capture for {format_name}"
         try:
-            captured = decklink_io.CapturedFrame()
+            captured = _decklink.CapturedFrame()
             assert input_device.capture_frame(captured, CAPTURE_TIMEOUT_MS), (
                 f"Failed to capture frame for {format_name}"
             )
@@ -204,7 +204,7 @@ def test_pixel_format_loopback(decklink_devices, pixel_format, format_name):
             # source pattern, within their quantisation error.
             if pixel_format in YCBCR_FORMATS:
                 expected = decode_ycbcr(frame_data, pixel_format, width, height,
-                                        decklink_io.Matrix.Rec709)
+                                        _decklink.Matrix.Rec709)
                 accept_mean = accept_max = YCBCR_LOOPBACK_TOLERANCE
             else:
                 expected = rgb_pattern

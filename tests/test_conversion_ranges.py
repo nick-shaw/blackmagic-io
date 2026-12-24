@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 try:
-    from blackmagic_io import rgb_uint16_to_yuv10, rgb_float_to_yuv10, Matrix
+    from antler_io import rgb_uint16_to_yuv10, rgb_float_to_yuv10, Matrix
     CONVERSIONS_AVAILABLE = True
 except ImportError:
     CONVERSIONS_AVAILABLE = False
@@ -265,7 +265,7 @@ class TestRGBtoRGB10Conversions:
         # Narrow range white: 940 @ 10-bit = 60160 @ 16-bit
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb10
+        from antler_io import rgb_uint16_to_rgb10
 
         rgb10_buffer = rgb_uint16_to_rgb10(rgb, width, height)
 
@@ -285,7 +285,7 @@ class TestRGBtoRGB10Conversions:
         # Full range white: 65535 @ 16-bit
         rgb = np.full((height, width, 3), 65535, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb10
+        from antler_io import rgb_uint16_to_rgb10
 
         rgb10_buffer = rgb_uint16_to_rgb10(rgb, width, height,
                                           input_narrow_range=False, output_narrow_range=False)
@@ -305,7 +305,7 @@ class TestRGBtoRGB10Conversions:
         # Full range white: 65535 @ 16-bit
         rgb = np.full((height, width, 3), 65535, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb10
+        from antler_io import rgb_uint16_to_rgb10
 
         rgb10_buffer = rgb_uint16_to_rgb10(rgb, width, height,
                                           input_narrow_range=False, output_narrow_range=True)
@@ -325,7 +325,7 @@ class TestRGBtoRGB10Conversions:
         # Narrow range white: 940 @ 10-bit = 60160 @ 16-bit
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb10
+        from antler_io import rgb_uint16_to_rgb10
 
         rgb10_buffer = rgb_uint16_to_rgb10(rgb, width, height,
                                           input_narrow_range=True, output_narrow_range=False)
@@ -399,7 +399,7 @@ class TestRGBtoRGB12Conversions:
         # Full range white: 65535 @ 16-bit
         rgb = np.full((height, width, 3), 65535, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb12
+        from antler_io import rgb_uint16_to_rgb12
 
         rgb12_buffer = rgb_uint16_to_rgb12(rgb, width, height)
 
@@ -415,7 +415,7 @@ class TestRGBtoRGB12Conversions:
         # Full range white: 65535 @ 16-bit
         rgb = np.full((height, width, 3), 65535, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb12
+        from antler_io import rgb_uint16_to_rgb12
 
         rgb12_buffer = rgb_uint16_to_rgb12(rgb, width, height,
                                           input_narrow_range=False, output_narrow_range=False)
@@ -432,7 +432,7 @@ class TestRGBtoRGB12Conversions:
         # Full range white: 65535 @ 16-bit
         rgb = np.full((height, width, 3), 65535, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb12
+        from antler_io import rgb_uint16_to_rgb12
 
         rgb12_buffer = rgb_uint16_to_rgb12(rgb, width, height,
                                           input_narrow_range=False, output_narrow_range=True)
@@ -449,7 +449,7 @@ class TestRGBtoRGB12Conversions:
         # Narrow range white: 940 @ 10-bit = 60160 @ 16-bit
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb12
+        from antler_io import rgb_uint16_to_rgb12
 
         rgb12_buffer = rgb_uint16_to_rgb12(rgb, width, height,
                                           input_narrow_range=True, output_narrow_range=False)
@@ -466,7 +466,7 @@ class TestRGBtoRGB12Conversions:
         # Narrow range white: 940 @ 10-bit = 60160 @ 16-bit = 3760 @ 12-bit
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)
 
-        from blackmagic_io import rgb_uint16_to_rgb12
+        from antler_io import rgb_uint16_to_rgb12
 
         rgb12_buffer = rgb_uint16_to_rgb12(rgb, width, height,
                                           input_narrow_range=True, output_narrow_range=True)
@@ -482,7 +482,7 @@ class TestRGBtoRGB12Conversions:
         width, height = 16, 2
         rgb = np.full((height, width, 3), 1.0, dtype=np.float32)
 
-        from blackmagic_io import rgb_float_to_rgb12
+        from antler_io import rgb_float_to_rgb12
 
         rgb12_buffer = rgb_float_to_rgb12(rgb, width, height)
 
@@ -497,7 +497,7 @@ class TestRGBtoRGB12Conversions:
         width, height = 16, 2
         rgb = np.full((height, width, 3), 1.0, dtype=np.float32)
 
-        from blackmagic_io import rgb_float_to_rgb12
+        from antler_io import rgb_float_to_rgb12
 
         rgb12_buffer = rgb_float_to_rgb12(rgb, width, height, output_narrow_range=True)
 
@@ -534,7 +534,7 @@ class TestYUV8RoundTrip:
 
     def _round_trip(self, rgb_uint8, width, height, matrix=None,
                     output_narrow_range=True):
-        from blackmagic_io import (rgb_uint8_to_yuv8, yuv8_to_rgb_float, Matrix)
+        from antler_io import (rgb_uint8_to_yuv8, yuv8_to_rgb_float, Matrix)
         if matrix is None:
             matrix = Matrix.Rec709
         yuv = rgb_uint8_to_yuv8(rgb_uint8, width, height, matrix=matrix,
@@ -545,7 +545,7 @@ class TestYUV8RoundTrip:
 
     def test_mid_gray_narrow_rec709(self):
         """Mid-gray round-trips with chroma at midpoint and Y in band."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (128, 128, 128))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -556,7 +556,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_red_narrow_rec709(self):
         """Pure red round-trips to ~ (1, 0, 0). Bug produced ~ (1.79, -0.07, -0.20)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (255, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -571,7 +571,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_blue_narrow_rec709(self):
         """Pure blue round-trips to ~ (0, 0, 1)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (0, 0, 255))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -585,7 +585,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_green_narrow_rec709(self):
         """Pure green round-trips to ~ (0, 1, 0)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (0, 255, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -599,7 +599,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_red_full_range_rec709(self):
         """Pure red round-trips correctly with full-range Y'CbCr too."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (255, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709,
@@ -616,7 +616,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_red_narrow_rec601(self):
         """Bug applied to all matrices — verify Rec.601 round-trips too."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (255, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec601)
@@ -630,7 +630,7 @@ class TestYUV8RoundTrip:
 
     def test_pure_red_narrow_rec2020(self):
         """Rec.2020 has different Kr/Kb but same encode/decode structure."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 16, 4
         rgb = self._const_rgb_uint8(width, height, (255, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec2020)
@@ -675,7 +675,7 @@ class TestYUV10RoundTrip:
 
     def _round_trip(self, rgb_uint16, width, height, matrix=None,
                     output_narrow_range=True):
-        from blackmagic_io import (rgb_uint16_to_yuv10, yuv10_to_rgb_float, Matrix)
+        from antler_io import (rgb_uint16_to_yuv10, yuv10_to_rgb_float, Matrix)
         if matrix is None:
             matrix = Matrix.Rec709
         yuv = rgb_uint16_to_yuv10(rgb_uint16, width, height, matrix=matrix,
@@ -686,7 +686,7 @@ class TestYUV10RoundTrip:
 
     def test_mid_gray_narrow_rec709(self):
         """Mid-gray round-trips with chroma at midpoint and Y in band."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (32768, 32768, 32768))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -697,7 +697,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_red_narrow_rec709(self):
         """Pure red round-trips to ~ (1, 0, 0)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (65535, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -711,7 +711,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_blue_narrow_rec709(self):
         """Pure blue round-trips to ~ (0, 0, 1)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (0, 0, 65535))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -725,7 +725,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_green_narrow_rec709(self):
         """Pure green round-trips to ~ (0, 1, 0)."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (0, 65535, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709)
@@ -739,7 +739,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_red_full_range_rec709(self):
         """Pure red round-trips correctly with full-range Y'CbCr too."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (65535, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec709,
@@ -754,7 +754,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_red_narrow_rec601(self):
         """Rec.601 (different Kr/Kb) round-trips too."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (65535, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec601)
@@ -768,7 +768,7 @@ class TestYUV10RoundTrip:
 
     def test_pure_red_narrow_rec2020(self):
         """Rec.2020 has different Kr/Kb but same encode/decode structure."""
-        from blackmagic_io import Matrix
+        from antler_io import Matrix
         width, height = 48, 4
         rgb = self._const_rgb_uint16(width, height, (65535, 0, 0))
         recovered = self._round_trip(rgb, width, height, matrix=Matrix.Rec2020)
@@ -802,7 +802,7 @@ class TestRGB10RoundTrip:
 
     def _round_trip_same_range(self, rgb_uint16, width, height, narrow):
         """Encode and decode in matching ranges."""
-        from blackmagic_io import rgb_uint16_to_rgb10, rgb10_to_uint16
+        from antler_io import rgb_uint16_to_rgb10, rgb10_to_uint16
         packed = rgb_uint16_to_rgb10(rgb_uint16, width, height,
                                      input_narrow_range=narrow,
                                      output_narrow_range=narrow)
@@ -812,7 +812,7 @@ class TestRGB10RoundTrip:
 
     def _round_trip_cross_range(self, rgb_uint16, width, height):
         """Encode narrow→full, decode full→narrow (exercises float fallback)."""
-        from blackmagic_io import rgb_uint16_to_rgb10, rgb10_to_uint16
+        from antler_io import rgb_uint16_to_rgb10, rgb10_to_uint16
         packed = rgb_uint16_to_rgb10(rgb_uint16, width, height,
                                      input_narrow_range=True,
                                      output_narrow_range=False)
@@ -890,7 +890,7 @@ class TestRGB12RoundTrip:
         return frame
 
     def _round_trip_same_range(self, rgb_uint16, width, height, narrow):
-        from blackmagic_io import rgb_uint16_to_rgb12, rgb12_to_uint16
+        from antler_io import rgb_uint16_to_rgb12, rgb12_to_uint16
         packed = rgb_uint16_to_rgb12(rgb_uint16, width, height,
                                      input_narrow_range=narrow,
                                      output_narrow_range=narrow)
@@ -899,7 +899,7 @@ class TestRGB12RoundTrip:
                                output_narrow_range=narrow)
 
     def _round_trip_cross_range(self, rgb_uint16, width, height):
-        from blackmagic_io import rgb_uint16_to_rgb12, rgb12_to_uint16
+        from antler_io import rgb_uint16_to_rgb12, rgb12_to_uint16
         packed = rgb_uint16_to_rgb12(rgb_uint16, width, height,
                                      input_narrow_range=True,
                                      output_narrow_range=False)
@@ -983,7 +983,7 @@ class TestRGB10FloatRoundTrip:
         return frame
 
     def _round_trip(self, rgb_float, width, height, narrow):
-        from blackmagic_io import rgb_float_to_rgb10, rgb10_to_float
+        from antler_io import rgb_float_to_rgb10, rgb10_to_float
         packed = rgb_float_to_rgb10(rgb_float, width, height,
                                     output_narrow_range=narrow)
         return rgb10_to_float(packed, width, height, input_narrow_range=narrow)
@@ -1046,7 +1046,7 @@ class TestRGB12FloatRoundTrip:
         return frame
 
     def _round_trip(self, rgb_float, width, height, narrow):
-        from blackmagic_io import rgb_float_to_rgb12, rgb12_to_float
+        from antler_io import rgb_float_to_rgb12, rgb12_to_float
         packed = rgb_float_to_rgb12(rgb_float, width, height,
                                     output_narrow_range=narrow)
         return rgb12_to_float(packed, width, height, input_narrow_range=narrow)
@@ -1117,7 +1117,7 @@ class TestYUV8Uint16RoundTrip:
         return frame
 
     def _round_trip(self, rgb_uint8, width, height, output_narrow_range):
-        from blackmagic_io import rgb_uint8_to_yuv8, yuv8_to_rgb_uint16, Matrix
+        from antler_io import rgb_uint8_to_yuv8, yuv8_to_rgb_uint16, Matrix
         yuv = rgb_uint8_to_yuv8(rgb_uint8, width, height,
                                 matrix=Matrix.Rec709,
                                 input_narrow_range=False,
@@ -1175,7 +1175,7 @@ class TestYUV10Uint16RoundTrip:
         return frame
 
     def _round_trip(self, rgb_uint16, width, height, output_narrow_range):
-        from blackmagic_io import rgb_uint16_to_yuv10, yuv10_to_rgb_uint16, Matrix
+        from antler_io import rgb_uint16_to_yuv10, yuv10_to_rgb_uint16, Matrix
         yuv = rgb_uint16_to_yuv10(rgb_uint16, width, height,
                                   matrix=Matrix.Rec709,
                                   input_narrow_range=False,
@@ -1222,7 +1222,7 @@ class TestRGBUnpack:
 
     def test_unpack_rgb10_narrow_white(self):
         """Encode narrow white, unpack, assert R=G=B=940."""
-        from blackmagic_io import rgb_uint16_to_rgb10, unpack_rgb10
+        from antler_io import rgb_uint16_to_rgb10, unpack_rgb10
         width, height = 12, 2
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)  # narrow 16-bit white
         packed = rgb_uint16_to_rgb10(rgb, width, height,
@@ -1234,7 +1234,7 @@ class TestRGBUnpack:
 
     def test_unpack_rgb10_pure_red(self):
         """Per-channel: pure narrow red unpacks to (940, 64, 64)."""
-        from blackmagic_io import rgb_uint16_to_rgb10, unpack_rgb10
+        from antler_io import rgb_uint16_to_rgb10, unpack_rgb10
         width, height = 12, 2
         rgb = np.zeros((height, width, 3), dtype=np.uint16)
         rgb[..., 0] = 60160  # narrow white in R
@@ -1249,7 +1249,7 @@ class TestRGBUnpack:
 
     def test_unpack_rgb12_narrow_white(self):
         """Encode narrow white, unpack, assert R=G=B=3760."""
-        from blackmagic_io import rgb_uint16_to_rgb12, unpack_rgb12
+        from antler_io import rgb_uint16_to_rgb12, unpack_rgb12
         width, height = 16, 2
         rgb = np.full((height, width, 3), 60160, dtype=np.uint16)
         packed = rgb_uint16_to_rgb12(rgb, width, height,
@@ -1261,7 +1261,7 @@ class TestRGBUnpack:
 
     def test_unpack_rgb12_pure_red(self):
         """Per-channel: pure narrow red unpacks to (3760, 256, 256)."""
-        from blackmagic_io import rgb_uint16_to_rgb12, unpack_rgb12
+        from antler_io import rgb_uint16_to_rgb12, unpack_rgb12
         width, height = 16, 2
         rgb = np.zeros((height, width, 3), dtype=np.uint16)
         rgb[..., 0] = 60160
@@ -1288,7 +1288,7 @@ class TestRowBytesForwarding:
 
     def test_yuv10_explicit_row_bytes_matches_default(self):
         """At width=48 (v210-aligned) explicit and default row_bytes agree."""
-        from blackmagic_io import rgb_float_to_yuv10, yuv10_to_rgb_float
+        from antler_io import rgb_float_to_yuv10, yuv10_to_rgb_float
         width, height = 48, 2
         rgb = np.full((height, width, 3), 0.5, dtype=np.float32)
         packed = rgb_float_to_yuv10(rgb, width, height, output_narrow_range=True)
@@ -1304,7 +1304,7 @@ class TestRowBytesForwarding:
         The decoder default ((12+47)/48)*128 = 128 mismatches; passing the
         encoder's actual stride must succeed.
         """
-        from blackmagic_io import rgb_float_to_yuv10, yuv10_to_rgb_float
+        from antler_io import rgb_float_to_yuv10, yuv10_to_rgb_float
         width, height = 12, 2
         rgb = np.full((height, width, 3), 0.5, dtype=np.float32)
         packed = rgb_float_to_yuv10(rgb, width, height, output_narrow_range=True)
@@ -1323,7 +1323,7 @@ class TestRGBtoBGRA:
     """Exercises `rgb_to_bgra` channel-swap helper."""
 
     def test_channel_swap(self):
-        from blackmagic_io import rgb_to_bgra
+        from antler_io import rgb_to_bgra
         width, height = 4, 2
         rgb = np.zeros((height, width, 3), dtype=np.uint8)
         rgb[:, :, 0] = 10   # R
@@ -1353,7 +1353,7 @@ class TestPrepareFrameDataRangeDefaults:
        `output_narrow_range` keyword, the way a real caller would.
     2. The per-format resolution: True for YUV8 / YUV10 / RGB10, False
        for RGB12 — matching the low-level wrappers in
-       `blackmagic_io/__init__.py` and the per-format defaults listed
+       `antler_io/__init__.py` and the per-format defaults listed
        in the README's PixelFormat section.
 
     Pre-0.18.0b1 callers who omitted `output_narrow_range` got True for
@@ -1367,13 +1367,13 @@ class TestPrepareFrameDataRangeDefaults:
     @staticmethod
     def _make_stubbed_output(width, height):
         from types import SimpleNamespace
-        from blackmagic_io import BlackmagicOutput
-        output = BlackmagicOutput()
+        from antler_io import VideoOutput
+        output = VideoOutput()
         output._current_settings = SimpleNamespace(width=width, height=height)
         return output
 
     def test_yuv8_default_matches_explicit_narrow(self):
-        from blackmagic_io import PixelFormat
+        from antler_io import PixelFormat
         rgb = np.full((1, 8, 3), 128, dtype=np.uint8)
         output = self._make_stubbed_output(width=8, height=1)
         via_default = output._prepare_frame_data(
@@ -1387,7 +1387,7 @@ class TestPrepareFrameDataRangeDefaults:
         np.testing.assert_array_equal(via_default, via_explicit)
 
     def test_yuv10_default_matches_explicit_narrow(self):
-        from blackmagic_io import PixelFormat
+        from antler_io import PixelFormat
         # 24 = LCM(6 for v210 alignment, 8 for general alignment); a safe width.
         rgb = np.full((1, 24, 3), 32768, dtype=np.uint16)
         output = self._make_stubbed_output(width=24, height=1)
@@ -1402,7 +1402,7 @@ class TestPrepareFrameDataRangeDefaults:
         np.testing.assert_array_equal(via_default, via_explicit)
 
     def test_rgb10_default_matches_explicit_narrow(self):
-        from blackmagic_io import PixelFormat
+        from antler_io import PixelFormat
         rgb = np.full((1, 8, 3), 32768, dtype=np.uint16)
         output = self._make_stubbed_output(width=8, height=1)
         via_default = output._prepare_frame_data(
@@ -1416,7 +1416,7 @@ class TestPrepareFrameDataRangeDefaults:
         np.testing.assert_array_equal(via_default, via_explicit)
 
     def test_rgb12_default_matches_explicit_full_not_narrow(self):
-        from blackmagic_io import PixelFormat
+        from antler_io import PixelFormat
         rgb = np.full((1, 8, 3), 32768, dtype=np.uint16)
         output = self._make_stubbed_output(width=8, height=1)
         via_default = output._prepare_frame_data(

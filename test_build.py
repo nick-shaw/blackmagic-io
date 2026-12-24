@@ -113,7 +113,7 @@ def main():
 
     # Test import
     if not run_command(
-        f"{sys.executable} -c \"import blackmagic_io; print(f'Successfully imported blackmagic_io version {{blackmagic_io.__version__}}')\"",
+        f"{sys.executable} -c \"import antler_io; print(f'Successfully imported antler_io version {{antler_io.__version__}}')\"",
         "Testing import"
     ):
         print("\n[FAIL] Build test failed at import test")

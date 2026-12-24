@@ -21,15 +21,15 @@ the input detector back to RGB once it has settled on YCbCr.
 import sys
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
-from blackmagic_io import BlackmagicInput, BlackmagicOutput, DisplayMode, PixelFormat, create_test_pattern
+from antler_io import VideoInput, VideoOutput, DisplayMode, PixelFormat, create_test_pattern
 
 pytestmark = [pytest.mark.hardware, pytest.mark.hdmi, pytest.mark.loopback]
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
-DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
+DISPLAY_MODE = _decklink.DisplayMode.HD1080p25
 PIXEL_TOLERANCE = 1
 
 
@@ -38,7 +38,7 @@ def _build_bgra_frame(settings):
         settings.width, settings.height, pattern="bars"
     ) * 0.75
     rgb_uint8 = np.round(rgb_pattern * 255).astype(np.uint8)
-    bgra = decklink_io.rgb_to_bgra(rgb_uint8, settings.width, settings.height)
+    bgra = _decklink.rgb_to_bgra(rgb_uint8, settings.width, settings.height)
     return rgb_uint8, bgra
 
 
@@ -61,7 +61,7 @@ def _build_bgra_ramp_frame(settings):
     rgb_uint8 = np.broadcast_to(
         ramp[None, :, None], (height, width, 3)
     ).astype(np.uint8).copy()
-    bgra = decklink_io.rgb_to_bgra(rgb_uint8, width, height)
+    bgra = _decklink.rgb_to_bgra(rgb_uint8, width, height)
     return rgb_uint8, bgra
 
 
@@ -70,7 +70,7 @@ def _decode_captured(frame):
     height = frame.height
     fmt = frame.format
 
-    if fmt == decklink_io.PixelFormat.BGRA:
+    if fmt == _decklink.PixelFormat.BGRA:
         bgra = np.frombuffer(frame.data, dtype=np.uint8).reshape(
             (height, frame.row_bytes // 4, 4)
         )
@@ -78,7 +78,7 @@ def _decode_captured(frame):
         rgb = np.stack([bgra[:, :, 2], bgra[:, :, 1], bgra[:, :, 0]], axis=2)
         return rgb, "BGRA (byte-for-byte)"
 
-    if fmt == decklink_io.PixelFormat.RGB10:
+    if fmt == _decklink.PixelFormat.RGB10:
         raw = np.frombuffer(frame.data, dtype=np.uint32).reshape(
             (height, frame.row_bytes // 4)
         )
@@ -100,18 +100,18 @@ def _decode_captured(frame):
 
 
 def test_bgra_hdmi_loopback():
-    output_device = decklink_io.DeckLinkOutput()
-    input_device = decklink_io.DeckLinkInput()
+    output_device = _decklink.DeckLinkOutput()
+    input_device = _decklink.DeckLinkInput()
 
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialize output device"
     assert input_device.initialize(
-        INPUT_DEVICE_INDEX, decklink_io.InputConnection.HDMI
+        INPUT_DEVICE_INDEX, _decklink.InputConnection.HDMI
     ), "Failed to initialize input device on HDMI"
 
     try:
         settings = output_device.get_video_settings(DISPLAY_MODE)
-        settings.format = decklink_io.PixelFormat.BGRA
+        settings.format = _decklink.PixelFormat.BGRA
         assert output_device.setup_output(settings), \
             "Failed to setup BGRA output"
 
@@ -125,7 +125,7 @@ def test_bgra_hdmi_loopback():
 
         assert input_device.start_capture(), "Failed to start capture"
 
-        frame = decklink_io.CapturedFrame()
+        frame = _decklink.CapturedFrame()
         assert input_device.capture_frame(frame, 10000), \
             "Failed to capture frame"
         assert frame.valid, "Captured frame is invalid"
@@ -165,18 +165,18 @@ def test_bgra_hdmi_loopback_ramp():
     systematic quantisation that scaling would introduce. If the wire really
     does carry full range end-to-end, every value round-trips exactly.
     """
-    output_device = decklink_io.DeckLinkOutput()
-    input_device = decklink_io.DeckLinkInput()
+    output_device = _decklink.DeckLinkOutput()
+    input_device = _decklink.DeckLinkInput()
 
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialize output device"
     assert input_device.initialize(
-        INPUT_DEVICE_INDEX, decklink_io.InputConnection.HDMI
+        INPUT_DEVICE_INDEX, _decklink.InputConnection.HDMI
     ), "Failed to initialize input device on HDMI"
 
     try:
         settings = output_device.get_video_settings(DISPLAY_MODE)
-        settings.format = decklink_io.PixelFormat.BGRA
+        settings.format = _decklink.PixelFormat.BGRA
         assert output_device.setup_output(settings), \
             "Failed to setup BGRA output"
 
@@ -190,7 +190,7 @@ def test_bgra_hdmi_loopback_ramp():
 
         assert input_device.start_capture(), "Failed to start capture"
 
-        frame = decklink_io.CapturedFrame()
+        frame = _decklink.CapturedFrame()
         assert input_device.capture_frame(frame, 10000), \
             "Failed to capture frame"
         assert frame.valid, "Captured frame is invalid"
@@ -241,7 +241,7 @@ def test_bgra_hdmi_loopback_ramp():
 
 
 def test_bgra_hdmi_loopback_via_wrapper():
-    """End-to-end via the BlackmagicInput wrapper rather than the raw API.
+    """End-to-end via the VideoInput wrapper rather than the raw API.
 
     Exercises the BGRA-requested + RGB10-delivered branch of
     `_convert_frame_to_uint8`. The wrapper sees that the user initialised
@@ -261,13 +261,13 @@ def test_bgra_hdmi_loopback_via_wrapper():
     The library's default of `input_narrow_range=True` would interpret the
     bytes as narrow-range codes and apply an erroneous narrow→full stretch.
     """
-    output_device = decklink_io.DeckLinkOutput()
+    output_device = _decklink.DeckLinkOutput()
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialize output device"
 
     try:
         settings = output_device.get_video_settings(DISPLAY_MODE)
-        settings.format = decklink_io.PixelFormat.BGRA
+        settings.format = _decklink.PixelFormat.BGRA
         assert output_device.setup_output(settings), \
             "Failed to setup BGRA output"
 
@@ -279,12 +279,12 @@ def test_bgra_hdmi_loopback_via_wrapper():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             # --- Case 1: default full-range uint8 output ---
             captured_full = input_device.capture_frame_as_uint8(
@@ -343,13 +343,13 @@ def test_bgra_hdmi_loopback_uint16_via_wrapper():
     uint8 array promoted the same way; tolerance is the ±1 uint8-code
     tolerance from the uint8 variant, shifted into uint16 space.
     """
-    output_device = decklink_io.DeckLinkOutput()
+    output_device = _decklink.DeckLinkOutput()
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialize output device"
 
     try:
         settings = output_device.get_video_settings(DISPLAY_MODE)
-        settings.format = decklink_io.PixelFormat.BGRA
+        settings.format = _decklink.PixelFormat.BGRA
         assert output_device.setup_output(settings), \
             "Failed to setup BGRA output"
 
@@ -361,12 +361,12 @@ def test_bgra_hdmi_loopback_uint16_via_wrapper():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             captured_uint16 = input_device.capture_frame_as_uint16(
                 input_narrow_range=False,
@@ -393,7 +393,7 @@ def test_bgra_hdmi_loopback_uint16_via_wrapper():
 
 
 def test_bgra_hdmi_display_static_frame_full_range_input():
-    """High-level `BlackmagicOutput.display_static_frame` BGRA + full-range input.
+    """High-level `VideoOutput.display_static_frame` BGRA + full-range input.
 
     Exercises the range-aware `_prepare_frame_data` BGRA path from
     0.18.0b1. Full-range input passes through unchanged before BGRA
@@ -402,7 +402,7 @@ def test_bgra_hdmi_display_static_frame_full_range_input():
     """
     expected_rgb_value = 127
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialise output device"
 
@@ -419,12 +419,12 @@ def test_bgra_hdmi_display_static_frame_full_range_input():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             captured = input_device.capture_frame_as_uint8(
                 input_narrow_range=False
@@ -444,7 +444,7 @@ def test_bgra_hdmi_display_static_frame_full_range_input():
 
 
 def test_bgra_hdmi_display_static_frame_narrow_range_input():
-    """High-level `BlackmagicOutput.display_static_frame` BGRA + narrow-range input.
+    """High-level `VideoOutput.display_static_frame` BGRA + narrow-range input.
 
     Exercises the new narrow→full expansion path added in 0.18.0b1. The
     source carries narrow-range R'G'B' values; the library expands them
@@ -459,7 +459,7 @@ def test_bgra_hdmi_display_static_frame_narrow_range_input():
     narrow_rgb_value = 125
     expected_full = 127
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialise output device"
 
@@ -476,12 +476,12 @@ def test_bgra_hdmi_display_static_frame_narrow_range_input():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             captured = input_device.capture_frame_as_uint8(
                 input_narrow_range=False
@@ -514,7 +514,7 @@ def test_bgra_requested_rgb10_delivered_input_range_default_is_full():
     sibling RGB10 path (which keeps narrow as the Blackmagic 10-bit
     convention); the source bit-depth is the discriminator.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialise output device"
 
@@ -531,12 +531,12 @@ def test_bgra_requested_rgb10_delivered_input_range_default_is_full():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             result = input_device.capture_frame_as_uint8_with_metadata()
             assert result is not None, \

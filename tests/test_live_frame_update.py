@@ -1,6 +1,6 @@
 """SDI loopback test for live frame updates.
 
-Verifies that `BlackmagicOutput.update_frame()` actually swaps the displayed
+Verifies that `VideoOutput.update_frame()` actually swaps the displayed
 content after `display_static_frame()` has started the output. Without
 this test, the in-place update path is unexercised; only the start-once
 display path is covered by test_loopback.py and test_capture_as_uint16.py.
@@ -17,11 +17,11 @@ Requires a BNC cable connecting SDI OUT to SDI IN on the same device.
 
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
 
-from blackmagic_io import BlackmagicInput, BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoInput, VideoOutput, DisplayMode, PixelFormat
 
 
 pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
@@ -54,7 +54,7 @@ def _sample_center(rgb_uint16):
 
 def test_update_frame_swaps_displayed_content():
     """display_static_frame(A) → capture A → update_frame(B) → capture B."""
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -73,10 +73,10 @@ def test_update_frame_swaps_displayed_content():
 
         time.sleep(0.5)  # SDI signal lock
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), "Failed to initialise SDI input"
 
             captured_a = input_device.capture_frame_as_uint16(

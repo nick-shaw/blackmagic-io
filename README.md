@@ -1,12 +1,31 @@
-# Blackmagic DeckLink Python I/O Library
+# Antler IO for Blackmagic Design DeckLink
 
-*Continuation of [blackmagic-output](https://github.com/nick-shaw/blackmagic-output) (now archived) with input/capture support added; the package was renamed in 0.16.0b0 to reflect the broader scope.*
+*Formerly `blackmagic-io` (and before that `blackmagic-output`); renamed in 0.19.0b0 to comply with Blackmagic Design's SDK trademark terms. See the breaking changes for 0.19.0b0 below.*
 
-A Python library for video I/O with Blackmagic DeckLink devices using the official DeckLink SDK. This library provides a simple interface for displaying static frames, solid colors, and dynamic content from NumPy arrays, as well as for capturing frames to NumPy arrays.
+A Python library for video I/O with Blackmagic Design DeckLink devices using the official DeckLink SDK. This library provides a simple interface for displaying static frames, solid colors, and dynamic content from NumPy arrays, as well as for capturing frames to NumPy arrays.
 
 Written by Nick Shaw, www.antlerpost.com, with a lot of help from [Claude Code](https://www.claude.com/product/claude-code)!
 
 **⚠️ Note:** The library has only had minimal testing at this time, and is under ongoing development. Please report any issues you encounter. I am particularly interested in feedback from Linux and Windows users.
+
+## ⚠️ Breaking changes in 0.19.0b0
+
+The library has been renamed from `blackmagic-io` to `antler-io`. If upgrading from 0.18.x:
+
+| Old | New |
+|---|---|
+| `pip install blackmagic-io` | `pip install antler-io` |
+| `import blackmagic_io` | `import antler_io` |
+| `BlackmagicOutput` | `VideoOutput` |
+| `BlackmagicInput` | `VideoInput` |
+| `import decklink_io` | `from antler_io import _decklink` (most low-level names are also available directly from `antler_io`, e.g. `antler_io.DeckLinkOutput`) |
+
+The two packages install under different names, so `blackmagic-io` can be left installed or removed with `pip uninstall blackmagic-io`.
+
+Other breaking changes in this release:
+
+- 4:2:2 Y'CbCr output is now co-sited and filtered with `ChromaFilter.Triangle` by default, and capture interpolates chroma between co-sited samples, so Y'CbCr output and captured R'G'B' differ from 0.18.x at colour edges. Pass `chroma_filter=ChromaFilter.Box` for the previous output filter. See [4:2:2 Chroma](#422-chroma).
+- Python 3.8 and 3.9 are no longer supported; the minimum is Python 3.10.
 
 ## ⚠️ Breaking changes in 0.18.0b1
 
@@ -18,7 +37,7 @@ If upgrading from 0.17.x:
 - Low-level setters `setHdrMetadata` / `setHdrStaticMetadata` / `clearHdrMetadata` replaced by per-field `setMatrix` / `setEotf` / `setStaticMetadata` on `DeckLinkOutput`. The high-level `display_static_frame(matrix=..., hdr_metadata=...)` API is unchanged.
 - `display_static_frame()` and `display_solid_color()` now use `output_narrow_range: Optional[bool] = None` (previously `bool = True`). `None` resolves to the per-format default — True for YUV8 / YUV10 / RGB10, **False for RGB12** — matching the canonical low-level wrappers and the documented per-format defaults. RGB12 callers who omitted `output_narrow_range` previously got narrow (256-3760); they now get full (0-4095). Pass `output_narrow_range=True` explicitly to preserve the old behaviour.
 - `display_static_frame()` and `display_solid_color()` now honour `input_narrow_range` on the BGRA pixel-format path (previously silently ignored). Narrow-range input is expanded to full-range R'G'B' before packing. Passing `output_narrow_range` to a BGRA call now emits a `UserWarning` and is ignored — see [BGRA output is transport-asymmetric on the wire](#bgra-output-is-transport-asymmetric-on-the-wire) under BGRA and Range Behaviour for the rationale.
-- `BlackmagicInput.capture_frame_as_uint8()` / `capture_frame_as_uint16()` / `capture_frame_as_rgb()` and their `_with_metadata` variants now use `input_narrow_range: Optional[bool] = None` (previously `bool = True`). `None` resolves to a per-source-format default after format detection — True for YUV8 / YUV10 / RGB10, **False for RGB12**, and False for the BGRA-requested-but-RGB10-delivered HDMI 8-bit R'G'B' path (symmetric with the library's own BGRA → HDMI output). RGB12 sources captured with `input_narrow_range` omitted previously had narrow input assumed (incorrect for the typical full-range 12-bit R'G'B' wire); they now have full input assumed. Pass `input_narrow_range=True` explicitly to preserve the old behaviour. The `_with_metadata` variants now record the **resolved** boolean in the returned dict's `'input_narrow_range'` field, not the user-supplied `None`.
+- `VideoInput.capture_frame_as_uint8()` / `capture_frame_as_uint16()` / `capture_frame_as_rgb()` and their `_with_metadata` variants now use `input_narrow_range: Optional[bool] = None` (previously `bool = True`). `None` resolves to a per-source-format default after format detection — True for YUV8 / YUV10 / RGB10, **False for RGB12**, and False for the BGRA-requested-but-RGB10-delivered HDMI 8-bit R'G'B' path (symmetric with the library's own BGRA → HDMI output). RGB12 sources captured with `input_narrow_range` omitted previously had narrow input assumed (incorrect for the typical full-range 12-bit R'G'B' wire); they now have full input assumed. Pass `input_narrow_range=True` explicitly to preserve the old behaviour. The `_with_metadata` variants now record the **resolved** boolean in the returned dict's `'input_narrow_range'` field, not the user-supplied `None`.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full rationale and rename mapping.
 
@@ -79,10 +98,10 @@ The build system (CMake + scikit-build-core) automatically uses the correct plat
 **Option A (recommended for most users): from PyPI**
 
 ```bash
-pip install blackmagic-io
+pip install antler-io
 ```
 
-This installs the latest beta. `pip` normally skips pre-releases, but falls back to them when no stable version is available — and every published version of this library is currently a beta (`0.18.0bN`). Once a stable `0.18.0` (or later) is published, `pip install blackmagic-io` will resolve to that stable version, and getting a future beta will require `pip install --pre blackmagic-io`. Pre-built wheels are available for Python 3.10–3.14 on macOS, Linux, and Windows; pip falls back to a source build on unsupported Pythons (which requires a C++ compiler — Xcode Command Line Tools on macOS, build-essential on Linux, or MSVC on Windows).
+This installs the latest beta. `pip` normally skips pre-releases, but falls back to them when no stable version is available — and every published version of this library is currently a beta (`0.19.0bN`). Once a stable `0.19.0` (or later) is published, `pip install antler-io` will resolve to that stable version, and getting a future beta will require `pip install --pre antler-io`. Pre-built wheels are available for Python 3.10–3.14 on macOS, Linux, and Windows; pip falls back to a source build on unsupported Pythons (which requires a C++ compiler — Xcode Command Line Tools on macOS, build-essential on Linux, or MSVC on Windows).
 
 To use the library at runtime you also need Blackmagic Desktop Video installed on your system (separate from this Python package) — the runtime DeckLink driver and framework are provided by Desktop Video, available from [blackmagicdesign.com/support](https://www.blackmagicdesign.com/support).
 
@@ -92,8 +111,8 @@ To use the library at runtime you also need Blackmagic Desktop Video installed o
 
 ```bash
 # Clone the repository
-git clone https://github.com/nick-shaw/blackmagic-io.git
-cd blackmagic-io
+git clone https://github.com/nick-shaw/antler-io.git
+cd antler-io
 
 # Switch to the development branch
 # (main holds released versions; work in progress lives on dev)
@@ -113,7 +132,7 @@ pip install --force-reinstall -e .
 
 The example scripts need a few extra packages, available as the `examples` extra:
 ```bash
-pip install "blackmagic-io[examples]"     # installed from PyPI
+pip install "antler-io[examples]"     # installed from PyPI
 pip install -e ".[examples]"              # from a clone (editable)
 ```
 This pulls in opencv-python, imageio, tifffile, pillow, and jsonschema. (The advanced TPAT example additionally needs the git submodule — see the submodule step above.)
@@ -122,20 +141,20 @@ This pulls in opencv-python, imageio, tifffile, pillow, and jsonschema. (The adv
 
 ## Quick Start
 
-Runnable example scripts live in [`examples/`](https://github.com/nick-shaw/blackmagic-io/tree/main/examples) in the repository. The snippets below are excerpts; the full scripts there cover static and dynamic output, solid colours, HDR, real-time capture preview, and TPAT-based test patterns (`examples/advanced/`).
+Runnable example scripts live in [`examples/`](https://github.com/nick-shaw/antler-io/tree/main/examples) in the repository. The snippets below are excerpts; the full scripts there cover static and dynamic output, solid colours, HDR, real-time capture preview, and TPAT-based test patterns (`examples/advanced/`).
 
 ### Output Example
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
 # Create a simple test image (1080p R'G'B', normalized float)
 frame = np.ones((1080, 1920, 3), dtype=np.float32)
 frame[:, :] = [1.0, 0.0, 0.0]  # Red frame
 
 # Display the frame
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     # Initialize device (uses first available device)
     output.initialize()
 
@@ -150,7 +169,7 @@ with BlackmagicOutput() as output:
 
 ```python
 # Simpler alternative - auto-initialization (uses first device)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
 ```
@@ -158,10 +177,10 @@ with BlackmagicOutput() as output:
 ### Input Example
 
 ```python
-from blackmagic_io import BlackmagicInput
+from antler_io import VideoInput
 
 # Capture a frame from DeckLink input
-with BlackmagicInput() as input_device:
+with VideoInput() as input_device:
     # Initialize device (uses first available device)
     input_device.initialize()
 
@@ -179,9 +198,9 @@ with BlackmagicInput() as input_device:
 **Capture with metadata:**
 
 ```python
-from blackmagic_io import BlackmagicInput
+from antler_io import VideoInput
 
-with BlackmagicInput() as input_device:
+with VideoInput() as input_device:
     input_device.initialize()
 
     # Capture frame with format information
@@ -230,14 +249,16 @@ with BlackmagicInput() as input_device:
 The library provides APIs for both output and input:
 
 **High-level Python wrappers:**
-- `blackmagic_io.BlackmagicOutput` - Convenient API for video output
-- `blackmagic_io.BlackmagicInput` - Convenient API for video capture
+- `antler_io.VideoOutput` - Convenient API for video output
+- `antler_io.VideoInput` - Convenient API for video capture
 
 **Low-level direct access:**
-- `decklink_io.DeckLinkOutput` - Fine-grained control for output
-- `decklink_io.DeckLinkInput` - Fine-grained control for capture
+- `antler_io.DeckLinkOutput` - Fine-grained control for output
+- `antler_io.DeckLinkInput` - Fine-grained control for capture
 
-### High-Level API: BlackmagicOutput Class
+The low-level classes, enums and conversion functions live in the compiled DeckLink backend module, `antler_io._decklink`. The examples below import it as `dl`.
+
+### High-Level API: VideoOutput Class
 
 Convenient Python wrapper for most video output operations.
 
@@ -256,9 +277,9 @@ Get device capabilities (name and supported input/output).
 
 **Example:**
 ```python
-from blackmagic_io import BlackmagicOutput
+from antler_io import VideoOutput
 
-output = BlackmagicOutput()
+output = VideoOutput()
 caps = output.get_device_capabilities(0)
 print(f"Device: {caps['name']}")
 print(f"Supports input: {caps['supports_input']}")
@@ -290,9 +311,9 @@ Get list of supported display modes for the initialized device.
 
 **Example:**
 ```python
-from blackmagic_io import BlackmagicOutput
+from antler_io import VideoOutput
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()
 
     modes = output.get_supported_display_modes()
@@ -319,7 +340,7 @@ Display a static frame continuously.
   - `'eotf'`: Eotf enum (SDR, PQ, or HLG)
   - `'static_metadata'`: Optional HdrStaticMetadata object with explicit display primaries, white point, mastering luminance, and content light level fields
 - `input_narrow_range`: Whether to interpret integer `frame_data` as narrow range (float is always interpreted as full range). Default: False
-- `output_narrow_range`: Whether to output a narrow range signal. Default: `None` — each format applies its own default (True for YUV8 / YUV10 / RGB10, False for RGB12). Ignored for BGRA (a warning is issued if explicitly passed); see the `BGRA` bullet above and the [PixelFormat](#blackmagicoutput---static-display) section for per-format details.
+- `output_narrow_range`: Whether to output a narrow range signal. Default: `None` — each format applies its own default (True for YUV8 / YUV10 / RGB10, False for RGB12). Ignored for BGRA (a warning is issued if explicitly passed); see the `BGRA` bullet above and the [PixelFormat](#videooutput---static-display) section for per-format details.
 - `chroma_filter`: Filter used to subsample chroma to 4:2:2 for YUV8 / YUV10 output (see [`ChromaFilter`](#422-chroma)). Ignored for BGRA / RGB10 / RGB12. Kept for later `update_frame()` calls. Default: `ChromaFilter.Triangle`
 - Returns: True if successful
 
@@ -368,7 +389,7 @@ Stops video output (if running) and releases all device resources. After `cleanu
 
 **Context Manager Support:**
 ```python
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()
     # ... use output ...
 # Automatic cleanup() called on exit
@@ -387,7 +408,7 @@ Create test patterns for display testing and calibration.
 - `grad_end`: Float ending value for gradient pattern (default: 1.0, use >1.0 for super-white)
 - Returns: R'G'B' array (H×W×3), dtype float32
 
-### High-Level API: BlackmagicInput Class
+### High-Level API: VideoInput Class
 
 Convenient Python wrapper for video capture operations.
 
@@ -462,7 +483,7 @@ Dictionary keys:
 - `'hdr_metadata'`: Dictionary with HDR metadata (only present if HDR metadata is in the signal)
   - Same structure as `capture_frame_with_metadata()` below
 
-This function combines the performance of `capture_frame_as_uint8()` with metadata access, making it ideal for real-time preview applications that need to detect signal changes (resolution, matrix, EOTF) without the overhead of float conversion; see [`examples/capture_preview.py`](https://github.com/nick-shaw/blackmagic-io/blob/main/examples/capture_preview.py).
+This function combines the performance of `capture_frame_as_uint8()` with metadata access, making it ideal for real-time preview applications that need to detect signal changes (resolution, matrix, EOTF) without the overhead of float conversion; see [`examples/capture_preview.py`](https://github.com/nick-shaw/antler-io/blob/main/examples/capture_preview.py).
 
 **`capture_frame_as_uint16(timeout_ms=5000, input_narrow_range=None, output_narrow_range=False) -> Optional[np.ndarray]`**
 Capture a single frame and convert to R'G'B' uint16 (preserves native bit depth of the source).
@@ -525,7 +546,7 @@ Cleanup resources and stop capture.
 
 **Context Manager Support:**
 ```python
-with BlackmagicInput() as input_device:
+with VideoInput() as input_device:
     input_device.initialize()
     # ... use input ...
 # Automatic cleanup() called on exit
@@ -978,16 +999,16 @@ The library supports all display modes available on your DeckLink device. Displa
 - `HD720p50`: 1280×720 @ 50fps
 - `HD720p60`: 1280×720 @ 60fps
 
-Additional modes are available including SD (NTSC, PAL), 2K, 4K, 8K, and PC display modes. The complete list of DisplayMode values can be found in `src/blackmagic_io/blackmagic_io.py`.
+Additional modes are available including SD (NTSC, PAL), 2K, 4K, 8K, and PC display modes. The complete list of DisplayMode values can be found in `src/antler_io/antler_io.py`.
 
 **Querying Available Display Modes:**
 
 You can query which display modes are supported by your specific DeckLink device using `get_supported_display_modes()`:
 
 ```python
-from blackmagic_io import BlackmagicOutput
+from antler_io import VideoOutput
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()
 
     # Get all supported display modes
@@ -1000,9 +1021,9 @@ with BlackmagicOutput() as output:
 To determine which pixel formats are supported for a specific display mode, use `is_pixel_format_supported()`:
 
 ```python
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()
 
     # Test pixel format support for a specific mode
@@ -1096,9 +1117,9 @@ Physical input connections available on DeckLink devices. Use `get_available_inp
 
 **Example:**
 ```python
-from blackmagic_io import BlackmagicInput, InputConnection
+from antler_io import VideoInput, InputConnection
 
-with BlackmagicInput() as input_device:
+with VideoInput() as input_device:
     # Query available inputs
     inputs = input_device.get_available_input_connections(0)
     print(f"Available inputs: {[str(inp) for inp in inputs]}")
@@ -1119,12 +1140,12 @@ with BlackmagicInput() as input_device:
 ### Example 1: Colour Bars Test Pattern
 
 ```python
-from blackmagic_io import BlackmagicOutput, DisplayMode, create_test_pattern
+from antler_io import VideoOutput, DisplayMode, create_test_pattern
 
 # Create colour bars test pattern
 frame = create_test_pattern(1920, 1080, 'bars')
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()  # Optional - auto-initializes on first display if omitted
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
@@ -1135,9 +1156,9 @@ with BlackmagicOutput() as output:
 ```python
 import numpy as np
 import time
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     # Start with black frame
     frame = np.zeros((1080, 1920, 3), dtype=np.float32)
     output.display_static_frame(frame, DisplayMode.HD1080p25)
@@ -1158,7 +1179,7 @@ with BlackmagicOutput() as output:
 ```python
 import imageio.v3 as iio
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
 # Load image (preserves bit depth for 16-bit TIFFs, etc.)
 # Note: Use TIFF for reliable 16-bit support (PNGs may convert to 8-bit)
@@ -1176,7 +1197,7 @@ if frame.shape[2] == 4:
     frame = frame[:, :, :3]
 
 # Display image (format auto-detected from dtype)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
 ```
@@ -1185,7 +1206,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
 # Create float R'G'B' image (0.0-1.0 range)
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1200,7 +1221,7 @@ for y in range(1080):
         ]
 
 # Output as 10-bit Y'CbCr (automatically selected for float data)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
 ```
@@ -1209,7 +1230,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
 # Create uint16 R'G'B' image (0-65535 range)
 # Useful for 10-bit / 12-bit / 16-bit image processing pipelines
@@ -1220,7 +1241,7 @@ for x in range(1920):
     frame[:, x, 0] = int(x / 1920 * 65535)  # Red gradient
 
 # Output as 10-bit Y'CbCr (automatically selected for uint16 data)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
 ```
@@ -1229,7 +1250,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 
 # Create uint16 R'G'B' image (0-65535 range)
 frame = np.zeros((1080, 1920, 3), dtype=np.uint16)
@@ -1239,7 +1260,7 @@ for x in range(1920):
     frame[:, x, 0] = int(x / 1920 * 65535)  # Red gradient
 
 # Output as 10-bit R'G'B' (bit-shifted from 16-bit to 10-bit)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25, PixelFormat.RGB10)
     input("Press Enter to stop...")
 ```
@@ -1248,7 +1269,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 
 # Create float R'G'B' image (0.0-1.0 range)
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1258,7 +1279,7 @@ for x in range(1920):
     frame[:, x, 0] = x / 1920  # Red gradient
 
 # Output as 10-bit R'G'B' with narrow range (0.0-1.0 maps to 64-940)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(
         frame,
         DisplayMode.HD1080p25,
@@ -1272,7 +1293,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 
 # Create float R'G'B' image (0.0-1.0 range)
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1282,7 +1303,7 @@ for x in range(1920):
     frame[:, x, 0] = x / 1920  # Red gradient
 
 # Output as 10-bit R'G'B' with full range (0.0-1.0 maps to 0-1023)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(
         frame,
         DisplayMode.HD1080p25,
@@ -1298,7 +1319,7 @@ For simple applications or quick testing, 8-bit R'G'B' data can be used directly
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
 # Create 8-bit R'G'B' image (0-255 range, full range)
 frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
@@ -1308,7 +1329,7 @@ for x in range(1920):
     frame[:, x, 0] = int(255 * x / 1920)  # Red gradient
 
 # Output as 8-bit (BGRA format automatically selected for uint8 data)
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.display_static_frame(frame, DisplayMode.HD1080p25)
     input("Press Enter to stop...")
 ```
@@ -1317,7 +1338,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode, Matrix, Eotf
+from antler_io import VideoOutput, DisplayMode, Matrix, Eotf
 
 # Create HDR content in normalised float (0.0-1.0 range)
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1332,7 +1353,7 @@ for y in range(1080):
         ]
 
 # Configure for HLG HDR output using the simplified API
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     # Single call with matrix and HDR metadata
     # YUV10 automatically selected for float data
     output.display_static_frame(
@@ -1349,7 +1370,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-import decklink_io as dl
+from antler_io import _decklink as dl
 
 # Create HDR content
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1383,7 +1404,7 @@ output.cleanup()
 
 ```python
 import numpy as np
-from blackmagic_io import BlackmagicOutput, DisplayMode, Matrix, Eotf
+from antler_io import VideoOutput, DisplayMode, Matrix, Eotf
 
 # Create HDR10 content with PQ transfer function applied
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1393,7 +1414,7 @@ frame = np.zeros((1080, 1920, 3), dtype=np.float32)
 # frame = colour.eotf(linear_rgb_data, 'ST 2084')
 
 # Configure for HDR10 (PQ) output using the simplified API
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     # Single call with Rec.2020 matrix and PQ metadata
     # YUV10 automatically selected for float data
     output.display_static_frame(
@@ -1410,7 +1431,7 @@ with BlackmagicOutput() as output:
 
 ```python
 import numpy as np
-import decklink_io as dl
+from antler_io import _decklink as dl
 
 # Create HDR10 content
 frame = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -1448,9 +1469,9 @@ The `display_solid_color()` method supports displaying color patches smaller tha
 
 ```python
 import time
-from blackmagic_io import BlackmagicOutput, DisplayMode
+from antler_io import VideoOutput, DisplayMode
 
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     # Full screen white (default behaviour)
     output.display_solid_color((1.0, 1.0, 1.0), DisplayMode.HD1080p25)
     time.sleep(2)
@@ -1532,7 +1553,7 @@ In all cases: white point D65 (0.3127, 0.3290), max mastering luminance 1000 nit
 **High-level API:**
 
 ```python
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat, Matrix, Eotf, HdrStaticMetadata
+from antler_io import VideoOutput, DisplayMode, PixelFormat, Matrix, Eotf, HdrStaticMetadata
 
 # Build HDR Static Metadata for the source's mastering display
 static_metadata = HdrStaticMetadata()
@@ -1543,7 +1564,7 @@ static_metadata.max_display_mastering_luminance = 1000.0
 static_metadata.min_display_mastering_luminance = 0.0001
 
 # Use in simplified API
-with BlackmagicOutput() as output:
+with VideoOutput() as output:
     output.initialize()
     output.display_static_frame(
         frame,
@@ -1560,7 +1581,7 @@ with BlackmagicOutput() as output:
 For precise control over HDR Static Metadata with the low-level API, use `set_static_metadata()` after `set_matrix()` and `set_eotf()`:
 
 ```python
-import decklink_io as dl
+from antler_io import _decklink as dl
 
 # Build HDR Static Metadata for the mastering display
 static_metadata = dl.HdrStaticMetadata()
@@ -1834,7 +1855,7 @@ pytest tests/ -m "hardware and not loopback"  # detection / enumeration / initia
 
 The non-hardware tests run anywhere — they exercise the C++ conversion functions, byte ordering, range helpers, and similar pure-software paths. CI runs these on every push across macOS, Linux, and Windows.
 
-`tests/test_colour_science_parity.py` cross-checks the R'G'B' ↔ Y'CbCr conversions against [Colour Science for Python](https://www.colour-science.org/), and is skipped if that package isn't installed. It is part of the `dev` dependency group, so `pip install --group dev` (pip 25.1 or later) or `uv sync` installs it along with pytest; otherwise install it with `pip install colour-science`. It is a test-only dependency — `pip install blackmagic-io` does not install it.
+`tests/test_colour_science_parity.py` cross-checks the R'G'B' ↔ Y'CbCr conversions against [Colour Science for Python](https://www.colour-science.org/), and is skipped if that package isn't installed. It is part of the `dev` dependency group, so `pip install --group dev` (pip 25.1 or later) or `uv sync` installs it along with pytest; otherwise install it with `pip install colour-science`. It is a test-only dependency — `pip install antler-io` does not install it.
 
 The hardware loopback tests need **simultaneous playback and capture**, so they require (with Blackmagic Desktop Video installed) either:
 
@@ -1854,7 +1875,7 @@ By default the loopback tests use **device index 0 for both output and input** �
 
 ```bash
 # output on device 1, capture on device 0 (applies to both SDI and HDMI tests)
-BMIO_OUTPUT_DEVICE=1 BMIO_INPUT_DEVICE=0 pytest tests/ -m hardware
+ANTLER_IO_OUTPUT_DEVICE=1 ANTLER_IO_INPUT_DEVICE=0 pytest tests/ -m hardware
 ```
 
 Each variable is a DeckLink device index, exactly as passed to `initialize()`; unset defaults to `0`, so single-device rigs need no configuration. The indices are transport-independent — they select the physical device, not the connector. To find the index for each device, run `pytest tests/test_device_detection.py::test_device_enumeration -s` (or call `get_device_list()`), which prints the devices in enumeration order.
@@ -1895,9 +1916,13 @@ This repository includes header files from the Blackmagic DeckLink SDK v14.1. Th
 
 The Blackmagic DeckLink SDK is © Blackmagic Design Pty. Ltd. All rights reserved.
 
+### Trademarks
+
+Blackmagic Design, DeckLink and Desktop Video are trademarks of Blackmagic Design Pty. Ltd. Antler IO is an independent project and is not affiliated with, or endorsed by, Blackmagic Design.
+
 ## Support
 
-- Check the [Issues](https://github.com/nick-shaw/blackmagic-io/issues) page for known problems
+- Check the [Issues](https://github.com/nick-shaw/antler-io/issues) page for known problems
 - Review Blackmagic's official DeckLink SDK documentation
 - Ensure your DeckLink device is supported by the SDK version
 

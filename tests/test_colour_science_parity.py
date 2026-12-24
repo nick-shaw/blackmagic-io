@@ -18,7 +18,7 @@ import pytest
 
 colour = pytest.importorskip("colour")
 
-from blackmagic_io import (  # noqa: E402  (import after pytest.importorskip)
+from antler_io import (  # noqa: E402  (import after pytest.importorskip)
     rgb_float_to_yuv8,
     rgb_float_to_yuv10,
     yuv8_to_rgb_float,

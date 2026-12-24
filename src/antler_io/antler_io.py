@@ -1,7 +1,7 @@
 """
-Blackmagic DeckLink I/O Library
+Antler IO for Blackmagic Design DeckLink
 
-A Python library for video I/O with Blackmagic DeckLink devices.
+A Python library for video I/O with Blackmagic Design DeckLink devices.
 Supports video output and input with automatic format conversion.
 """
 
@@ -12,7 +12,7 @@ from typing import Optional, Tuple, List
 from enum import Enum
 
 try:
-    import decklink_io as _decklink
+    from . import _decklink
 except ImportError:
     raise ImportError(
         "DeckLink I/O module not found. Please build and install the C++ extension first. "
@@ -230,12 +230,12 @@ class DisplayMode(Enum):
     Mode2560x1600p60 = _decklink.DisplayMode.Mode2560x1600p60
 
 
-class BlackmagicOutput:
+class VideoOutput:
     """
     Main interface for outputting video to Blackmagic DeckLink devices.
     
     Example:
-        >>> output = BlackmagicOutput()
+        >>> output = VideoOutput()
         >>> output.initialize(device_index=0)
         >>> frame_data = np.zeros((1080, 1920, 3), dtype=np.uint8)  # Black frame
         >>> output.display_static_frame(frame_data, DisplayMode.HD1080p25)
@@ -289,7 +289,6 @@ class BlackmagicOutput:
             - 'supports_input': True if device can capture video
             - 'supports_output': True if device can output video
         """
-        import decklink_io as _decklink
         caps = _decklink.get_device_capabilities(device_index)
         return {
             'name': caps.name,
@@ -653,7 +652,7 @@ class BlackmagicOutput:
         # (larger input), with no error surfaced at the Python boundary.
         # Guarded on settings being non-None so the existing dtype / shape
         # rejection tests that exercise _prepare_frame_data on an
-        # uninitialised BlackmagicOutput continue to surface their original
+        # uninitialised VideoOutput continue to surface their original
         # ValueErrors rather than hitting an AttributeError here.
         if (settings is not None
                 and frame_data.ndim >= 2
@@ -904,7 +903,7 @@ def create_test_pattern(width: int, height: int, pattern: str = 'gradient', grad
     return frame
 
 
-class BlackmagicInput:
+class VideoInput:
     """
     High-level interface for capturing video from Blackmagic DeckLink devices.
 
@@ -917,13 +916,13 @@ class BlackmagicInput:
     call, but a capture loop slower than the frame rate skips frames.
 
     Usage:
-        with BlackmagicInput() as input:
+        with VideoInput() as input:
             input.initialize()
             rgb_frame = input.capture_frame_as_rgb()
     """
 
     def __init__(self):
-        """Initialize the BlackmagicInput interface."""
+        """Initialize the VideoInput interface."""
         self._input = _decklink.DeckLinkInput()
         self._initialized = False
         self._capturing = False
@@ -1006,7 +1005,6 @@ class BlackmagicInput:
             - 'supports_input': True if device can capture video
             - 'supports_output': True if device can output video
         """
-        import decklink_io as _decklink
         caps = _decklink.get_device_capabilities(device_index)
         return {
             'name': caps.name,

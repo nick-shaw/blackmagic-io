@@ -8,7 +8,7 @@ expected chroma values are exact, avoiding rounding ambiguity.
 import numpy as np
 import pytest
 
-from blackmagic_io import (
+from antler_io import (
     ChromaFilter,
     Matrix,
     rgb_float_to_yuv8,

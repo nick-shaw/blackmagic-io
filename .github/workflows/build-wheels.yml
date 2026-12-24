@@ -32,7 +32,7 @@ jobs:
           CIBW_ARCHS_MACOS: x86_64 arm64
           CIBW_ARCHS_LINUX: x86_64
           CIBW_ARCHS_WINDOWS: AMD64
-          CIBW_TEST_COMMAND: python -c "import blackmagic_io; print(blackmagic_io.__version__)"
+          CIBW_TEST_COMMAND: python -c "import antler_io; print(antler_io.__version__)"
           # cp314-win_amd64 test is skipped because NumPy does not yet ship
           # stable Windows wheels for Python 3.14 (experimental MINGW-W64
           # builds crash on import). The wheel itself still builds; users
@@ -72,7 +72,7 @@ jobs:
     if: github.event_name == 'release' && github.event.action == 'published'
     environment:
       name: pypi
-      url: https://pypi.org/project/blackmagic-io/
+      url: https://pypi.org/project/antler-io/
     permissions:
       id-token: write
     steps:

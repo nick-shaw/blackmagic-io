@@ -37,10 +37,10 @@ Requires an HDMI loopback cable connecting HDMI OUT to HDMI IN.
 import sys
 import time
 
-import decklink_io
+from antler_io import _decklink
 import pytest
 
-from blackmagic_io import BlackmagicInput, BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoInput, VideoOutput, DisplayMode, PixelFormat
 
 
 pytestmark = [pytest.mark.hardware, pytest.mark.hdmi, pytest.mark.loopback]
@@ -67,7 +67,7 @@ def test_hdmi_rgb10_full_white():
     sync-code clamp is an SDI-link-specific behaviour and is not enforced
     by DeckLink's encoder pipeline.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -80,10 +80,10 @@ def test_hdmi_rgb10_full_white():
 
         time.sleep(0.5)  # signal lock
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
             ), "Failed to initialise input on HDMI"
 
             captured = input_device.capture_frame_as_uint16(
@@ -115,7 +115,7 @@ def test_hdmi_rgb12_full_white():
     (bit-replication of wire 4095). Confirms that DeckLink preserves the
     full 12-bit extent over HDMI just as it does for 10-bit RGB.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -128,10 +128,10 @@ def test_hdmi_rgb12_full_white():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
             ), "Failed to initialise input on HDMI"
 
             captured = input_device.capture_frame_as_uint16(
@@ -160,7 +160,7 @@ def test_hdmi_yuv10_narrow_output_sanity():
     more fundamental is wrong with the HDMI loopback, not the extent
     behaviour the other two tests are investigating.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -173,10 +173,10 @@ def test_hdmi_yuv10_narrow_output_sanity():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
             ), "Failed to initialise input on HDMI"
 
             captured = input_device.capture_frame_as_uint16(

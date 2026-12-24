@@ -47,7 +47,7 @@ jobs:
 
       - name: Test import
         run: |
-          python -c "import blackmagic_io; print(f'Successfully imported version {blackmagic_io.__version__}')"
+          python -c "import antler_io; print(f'Successfully imported version {antler_io.__version__}')"
 
       - name: Run non-hardware tests
         run: |

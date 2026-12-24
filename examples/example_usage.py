@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Example usage of the Blackmagic DeckLink Output Library
+Example usage of Antler IO for Blackmagic Design DeckLink
 
 This example demonstrates how to:
 1. Display a static frame from a NumPy array
@@ -11,7 +11,7 @@ This example demonstrates how to:
 
 import numpy as np
 import time
-from blackmagic_io import BlackmagicOutput, DisplayMode, create_test_pattern
+from antler_io import VideoOutput, DisplayMode, create_test_pattern
 
 def example_static_frame():
     """Example: Display a static frame from NumPy array"""
@@ -31,7 +31,7 @@ def example_static_frame():
             ]
     
     # Display the frame
-    with BlackmagicOutput() as output:
+    with VideoOutput() as output:
         devices = output.get_available_devices()
         print(f"Available devices: {devices}")
         
@@ -70,7 +70,7 @@ def example_solid_colors():
         (0.0, 0.0, 0.0),  # Black
     ]
     
-    with BlackmagicOutput() as output:
+    with VideoOutput() as output:
         if not output.initialize():
             print("Failed to initialize device")
             return
@@ -95,7 +95,7 @@ def example_test_patterns():
     
     patterns = ['gradient', 'bars', 'checkerboard']
     
-    with BlackmagicOutput() as output:
+    with VideoOutput() as output:
         if not output.initialize():
             print("Failed to initialize device")
             return
@@ -125,7 +125,7 @@ def example_dynamic_updates():
     """Example: Update frames dynamically"""
     print("Example 4: Dynamic Frame Updates")
 
-    with BlackmagicOutput() as output:
+    with VideoOutput() as output:
         if not output.initialize():
             print("Failed to initialize device")
             return
@@ -245,7 +245,7 @@ def example_from_image_file():
         print("Removed alpha channel")
 
     # Display the image (format auto-detected based on dtype)
-    with BlackmagicOutput() as output:
+    with VideoOutput() as output:
         if output.initialize():
             if output.display_static_frame(frame, DisplayMode.HD1080p25):
                 print(f"Displaying {image_path} ({frame.dtype}). Press Ctrl+C to stop...")
@@ -269,7 +269,7 @@ def main():
         ("Image from File", example_from_image_file),
     ]
     
-    print("Blackmagic DeckLink Output Library Examples")
+    print("Antler IO Output Examples")
     print("=" * 50)
     
     for i, (name, func) in enumerate(examples, 1):

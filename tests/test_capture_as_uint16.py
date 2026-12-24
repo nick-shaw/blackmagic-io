@@ -48,11 +48,11 @@ covered by `test_bgra_hdmi_loopback_uint16_via_wrapper` in
 import sys
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
 
-from blackmagic_io import BlackmagicInput, BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoInput, VideoOutput, DisplayMode, PixelFormat
 
 
 pytestmark = [pytest.mark.hardware, pytest.mark.sdi, pytest.mark.loopback]
@@ -86,7 +86,7 @@ def test_capture_as_uint16_preserves_10bit_codes_narrow():
     shift (`N << 6`) with no rounding. Any deviation here is a real
     regression.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -101,10 +101,10 @@ def test_capture_as_uint16_preserves_10bit_codes_narrow():
 
         time.sleep(0.5)  # SDI signal lock
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), "Failed to initialise input on SDI"
 
             captured = input_device.capture_frame_as_uint16(
@@ -137,7 +137,7 @@ def test_capture_as_uint16_preserves_10bit_codes_full():
     (`N * 65535 / 1023`) rather than a bit shift, so ±1 code drift is
     accepted to absorb the C++ converter's internal rounding-mode choice.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -152,10 +152,10 @@ def test_capture_as_uint16_preserves_10bit_codes_full():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), "Failed to initialise input on SDI"
 
             captured = input_device.capture_frame_as_uint16(
@@ -180,7 +180,7 @@ def test_capture_as_uint16_preserves_10bit_codes_full():
 
 def test_capture_as_uint16_with_metadata():
     """capture_frame_as_uint16_with_metadata returns the expected dict structure with uint16 'rgb'."""
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -195,10 +195,10 @@ def test_capture_as_uint16_with_metadata():
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), "Failed to initialise input on SDI"
 
             result = input_device.capture_frame_as_uint16_with_metadata(
@@ -363,7 +363,7 @@ def test_display_solid_color_greyscale_bit_exact(
     is_yuv = pixel_format in (PixelFormat.YUV8, PixelFormat.YUV10)
     tolerance = YUV_TOLERANCE if (is_yuv and not output_narrow) else RGB_TOLERANCE
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
 
     try:
@@ -381,10 +381,10 @@ def test_display_solid_color_greyscale_bit_exact(
 
         time.sleep(0.5)  # SDI signal lock
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), "Failed to initialise input on SDI"
 
             captured = input_device.capture_frame_as_uint16(
@@ -455,7 +455,7 @@ def test_input_narrow_range_default_resolution(label, pixel_format, expected_def
     canonical_output_narrow = expected_default
     color = (512, 512, 512)
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     assert output.initialize(OUTPUT_DEVICE_INDEX), \
         f"Failed to initialise output device for {label}"
 
@@ -470,10 +470,10 @@ def test_input_narrow_range_default_resolution(label, pixel_format, expected_def
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.SDI,
+                input_connection=_decklink.InputConnection.SDI,
             ), f"Failed to initialise SDI input for {label}"
 
             result = input_device.capture_frame_as_uint16_with_metadata()
