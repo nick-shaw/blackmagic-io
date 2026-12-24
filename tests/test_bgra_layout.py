@@ -13,26 +13,26 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import decklink_io
-from blackmagic_io import BlackmagicOutput, PixelFormat
-from blackmagic_io.blackmagic_io import _adjust_range_uint8
+from antler_io import _decklink
+from antler_io import VideoOutput, PixelFormat
+from antler_io.antler_io import _adjust_range_uint8
 
 
 def _make_stubbed_output(width, height):
-    """Construct a BlackmagicOutput with stubbed `_current_settings`.
+    """Construct a VideoOutput with stubbed `_current_settings`.
 
     Bypasses hardware initialisation so `_prepare_frame_data` can be exercised
     in isolation. The stubbed settings carry only the width/height attributes
     that the BGRA / YUV / RGB packing helpers actually read.
     """
-    output = BlackmagicOutput()
+    output = VideoOutput()
     output._current_settings = SimpleNamespace(width=width, height=height)
     return output
 
 
 def test_single_pixel_byte_order():
     rgb = np.array([[[10, 20, 30]]], dtype=np.uint8)
-    bgra = decklink_io.rgb_to_bgra(rgb, width=1, height=1)
+    bgra = _decklink.rgb_to_bgra(rgb, width=1, height=1)
     assert bgra.shape == (1, 1, 4)
     assert bgra[0, 0, 0] == 30   # B
     assert bgra[0, 0, 1] == 20   # G
@@ -46,7 +46,7 @@ def test_pure_primaries():
     rgb[0, 1] = [0, 255, 0]
     rgb[0, 2] = [0, 0, 255]
     rgb[0, 3] = [255, 255, 255]
-    bgra = decklink_io.rgb_to_bgra(rgb, width=4, height=1)
+    bgra = _decklink.rgb_to_bgra(rgb, width=4, height=1)
     assert tuple(bgra[0, 0]) == (0, 0, 255, 255)
     assert tuple(bgra[0, 1]) == (0, 255, 0, 255)
     assert tuple(bgra[0, 2]) == (255, 0, 0, 255)
@@ -55,7 +55,7 @@ def test_pure_primaries():
 
 def test_alpha_always_opaque():
     rgb = np.random.randint(0, 256, (8, 8, 3), dtype=np.uint8)
-    bgra = decklink_io.rgb_to_bgra(rgb, width=8, height=8)
+    bgra = _decklink.rgb_to_bgra(rgb, width=8, height=8)
     assert np.all(bgra[:, :, 3] == 255)
 
 
@@ -65,7 +65,7 @@ def test_row_stride():
     rgb[0, 1] = [4, 5, 6]
     rgb[1, 0] = [7, 8, 9]
     rgb[1, 1] = [10, 11, 12]
-    bgra = decklink_io.rgb_to_bgra(rgb, width=2, height=2)
+    bgra = _decklink.rgb_to_bgra(rgb, width=2, height=2)
     assert tuple(bgra[0, 0]) == (3, 2, 1, 255)
     assert tuple(bgra[0, 1]) == (6, 5, 4, 255)
     assert tuple(bgra[1, 0]) == (9, 8, 7, 255)
@@ -74,7 +74,7 @@ def test_row_stride():
 
 def test_output_shape():
     rgb = np.zeros((720, 1280, 3), dtype=np.uint8)
-    bgra = decklink_io.rgb_to_bgra(rgb, width=1280, height=720)
+    bgra = _decklink.rgb_to_bgra(rgb, width=1280, height=720)
     assert bgra.shape == (720, 1280, 4)
     assert bgra.dtype == np.uint8
 
@@ -82,7 +82,7 @@ def test_output_shape():
 def test_round_trip_preserves_channels():
     rng = np.random.default_rng(42)
     rgb = rng.integers(0, 256, (32, 32, 3), dtype=np.uint8)
-    bgra = decklink_io.rgb_to_bgra(rgb, width=32, height=32)
+    bgra = _decklink.rgb_to_bgra(rgb, width=32, height=32)
     rgb_recovered = np.stack([bgra[:, :, 2], bgra[:, :, 1], bgra[:, :, 0]], axis=2)
     assert np.array_equal(rgb, rgb_recovered)
 
@@ -90,13 +90,13 @@ def test_round_trip_preserves_channels():
 def test_dimension_mismatch_raises():
     rgb = np.zeros((4, 4, 3), dtype=np.uint8)
     with pytest.raises(RuntimeError, match="dimensions"):
-        decklink_io.rgb_to_bgra(rgb, width=8, height=8)
+        _decklink.rgb_to_bgra(rgb, width=8, height=8)
 
 
 def test_wrong_channel_count_raises():
     rgba_in = np.zeros((4, 4, 4), dtype=np.uint8)
     with pytest.raises(RuntimeError, match="HxWx3"):
-        decklink_io.rgb_to_bgra(rgba_in, width=4, height=4)
+        _decklink.rgb_to_bgra(rgba_in, width=4, height=4)
 
 
 # --- _adjust_range_uint8 tests ---
@@ -179,7 +179,7 @@ def test_adjust_range_output_shape_and_dtype():
 # data.
 
 def test_bgra_rejects_float32_dtype():
-    output = BlackmagicOutput()
+    output = VideoOutput()
     float_rgb = np.zeros((2, 4, 3), dtype=np.float32)
     with pytest.raises(ValueError, match="BGRA format.*uint8"):
         output._prepare_frame_data(
@@ -189,7 +189,7 @@ def test_bgra_rejects_float32_dtype():
 
 
 def test_bgra_rejects_float64_dtype():
-    output = BlackmagicOutput()
+    output = VideoOutput()
     float_rgb = np.zeros((2, 4, 3), dtype=np.float64)
     with pytest.raises(ValueError, match="BGRA format.*uint8"):
         output._prepare_frame_data(
@@ -199,7 +199,7 @@ def test_bgra_rejects_float64_dtype():
 
 
 def test_bgra_rejects_uint16_dtype():
-    output = BlackmagicOutput()
+    output = VideoOutput()
     uint16_rgb = np.zeros((2, 4, 3), dtype=np.uint16)
     with pytest.raises(ValueError, match="BGRA format.*uint8"):
         output._prepare_frame_data(
@@ -209,7 +209,7 @@ def test_bgra_rejects_uint16_dtype():
 
 
 def test_bgra_rejects_bad_shape():
-    output = BlackmagicOutput()
+    output = VideoOutput()
     rgb_2d = np.zeros((4, 3), dtype=np.uint8)  # missing channel axis
     with pytest.raises(ValueError, match="HxWx3 .* HxWx4"):
         output._prepare_frame_data(
@@ -233,7 +233,7 @@ def test_bgra_full_input_passthrough_matches_direct_rgb_to_bgra():
         rgb, PixelFormat.BGRA, matrix=None,
         input_narrow_range=False, output_narrow_range=None,
     )
-    expected = decklink_io.rgb_to_bgra(rgb, width=2, height=1)
+    expected = _decklink.rgb_to_bgra(rgb, width=2, height=1)
     np.testing.assert_array_equal(result, expected)
 
 

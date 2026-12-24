@@ -16,18 +16,18 @@ for HLG signals.
 
 import time
 
-import decklink_io
+from antler_io import _decklink
 import pytest
 
-from blackmagic_io import create_test_pattern
+from antler_io import create_test_pattern
 
 
 pytestmark = [pytest.mark.hardware, pytest.mark.loopback]
 
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
-DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
-PIXEL_FORMAT = decklink_io.PixelFormat.RGB10
+DISPLAY_MODE = _decklink.DisplayMode.HD1080p25
+PIXEL_FORMAT = _decklink.PixelFormat.RGB10
 CAPTURE_TIMEOUT_MS = 10000
 # After a colorspace/EOTF change the SDI payload ID (VPID) can lag the
 # HDR-metadata EOTF by a frame or two, so the first captured frame may carry
@@ -63,8 +63,8 @@ MIN_LUMINANCE_TOLERANCE = 0.001
 # `pytest -m "hardware and sdi"` etc. so SDI-only and HDMI-only cards don't
 # emit failures for the unavailable transport.
 TRANSPORTS = [
-    pytest.param(("HDMI", decklink_io.InputConnection.HDMI), marks=pytest.mark.hdmi, id="HDMI"),
-    pytest.param(("SDI",  decklink_io.InputConnection.SDI),  marks=pytest.mark.sdi,  id="SDI"),
+    pytest.param(("HDMI", _decklink.InputConnection.HDMI), marks=pytest.mark.hdmi, id="HDMI"),
+    pytest.param(("SDI",  _decklink.InputConnection.SDI),  marks=pytest.mark.sdi,  id="SDI"),
 ]
 
 
@@ -72,22 +72,22 @@ TRANSPORTS = [
 TEST_CASES = [
     (
         "SDR Rec.709 (no HDR metadata)",
-        decklink_io.Matrix.Rec709,
-        decklink_io.Eotf.SDR,
+        _decklink.Matrix.Rec709,
+        _decklink.Eotf.SDR,
         None,
         False,
     ),
     (
         "SDR Rec.2020 (matrix signalling without HDR EOTF)",
-        decklink_io.Matrix.Rec2020,
-        decklink_io.Eotf.SDR,
+        _decklink.Matrix.Rec2020,
+        _decklink.Eotf.SDR,
         None,
         False,
     ),
     (
         "PQ Rec.2020 + full mastering display",
-        decklink_io.Matrix.Rec2020,
-        decklink_io.Eotf.PQ,
+        _decklink.Matrix.Rec2020,
+        _decklink.Eotf.PQ,
         dict(
             primaries=PRIMARIES_REC2020,
             white=WHITE_D65,
@@ -103,8 +103,8 @@ TEST_CASES = [
         # vast majority of HDR10 is signalled, and the most important case to
         # confirm round-trips correctly (round-trips on both 14.3 and 16.0.1).
         "PQ Rec.2020 + P3-D65 mastering display",
-        decklink_io.Matrix.Rec2020,
-        decklink_io.Eotf.PQ,
+        _decklink.Matrix.Rec2020,
+        _decklink.Eotf.PQ,
         dict(
             primaries=PRIMARIES_P3_D65,
             white=WHITE_D65,
@@ -117,8 +117,8 @@ TEST_CASES = [
     ),
     (
         "PQ Rec.709 + full mastering display",
-        decklink_io.Matrix.Rec709,
-        decklink_io.Eotf.PQ,
+        _decklink.Matrix.Rec709,
+        _decklink.Eotf.PQ,
         dict(
             primaries=PRIMARIES_REC709,
             white=WHITE_D65,
@@ -131,8 +131,8 @@ TEST_CASES = [
     ),
     (
         "HLG Rec.2020",
-        decklink_io.Matrix.Rec2020,
-        decklink_io.Eotf.HLG,
+        _decklink.Matrix.Rec2020,
+        _decklink.Eotf.HLG,
         None,
         False,
     ),
@@ -140,7 +140,7 @@ TEST_CASES = [
 
 
 def _make_static_metadata(primaries, white, max_lum, min_lum, max_cll, max_fall):
-    md = decklink_io.HdrStaticMetadata()
+    md = _decklink.HdrStaticMetadata()
     md.display_primaries_red_x = primaries["red_x"]
     md.display_primaries_red_y = primaries["red_y"]
     md.display_primaries_green_x = primaries["green_x"]
@@ -165,7 +165,7 @@ def _configure_output_metadata(output_device, matrix, eotf, static_metadata_kwar
 
 def _push_frame(output_device, width, height):
     rgb_pattern = create_test_pattern(width, height, pattern="bars") * 0.75
-    frame_data = decklink_io.rgb_float_to_rgb10(
+    frame_data = _decklink.rgb_float_to_rgb10(
         rgb_pattern, width, height, output_narrow_range=True,
     )
     assert output_device.set_frame_data(frame_data), "Failed to set frame data"
@@ -173,7 +173,7 @@ def _push_frame(output_device, width, height):
 
 
 def _capture_frame(input_device):
-    frame = decklink_io.CapturedFrame()
+    frame = _decklink.CapturedFrame()
     assert input_device.capture_frame(frame, CAPTURE_TIMEOUT_MS), "Failed to capture frame"
     assert frame.valid, "Captured frame is invalid"
     return frame
@@ -257,8 +257,8 @@ def _assert_no_static_metadata(frame):
 @pytest.fixture(scope="module", params=TRANSPORTS)
 def decklink_devices(request):
     transport_name, input_connection = request.param
-    output_device = decklink_io.DeckLinkOutput()
-    input_device = decklink_io.DeckLinkInput()
+    output_device = _decklink.DeckLinkOutput()
+    input_device = _decklink.DeckLinkInput()
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), (
         f"Failed to initialise output device for {transport_name}"
     )
@@ -302,7 +302,7 @@ def test_hdr_metadata_roundtrip(
 
             if expect_full_mastering:
                 _assert_full_mastering(frame, static_metadata_kwargs)
-            elif eotf == decklink_io.Eotf.SDR:
+            elif eotf == _decklink.Eotf.SDR:
                 _assert_no_static_metadata(frame)
         finally:
             input_device.stop_capture()
@@ -340,8 +340,8 @@ def test_metadata_snapshot_persists_until_display_frame(decklink_devices):
 
     _configure_output_metadata(
         output_device,
-        matrix=decklink_io.Matrix.Rec709,
-        eotf=decklink_io.Eotf.SDR,
+        matrix=_decklink.Matrix.Rec709,
+        eotf=_decklink.Eotf.SDR,
         static_metadata_kwargs=None,
     )
     settings = output_device.get_video_settings(DISPLAY_MODE)
@@ -358,28 +358,28 @@ def test_metadata_snapshot_persists_until_display_frame(decklink_devices):
             f"Failed to start capture for {transport}"
         try:
             baseline = _capture_frame(input_device)
-            assert baseline.matrix == decklink_io.Matrix.Rec709, (
+            assert baseline.matrix == _decklink.Matrix.Rec709, (
                 f"{transport} baseline matrix: expected Rec709, "
                 f"got {baseline.matrix}"
             )
-            assert baseline.eotf == decklink_io.Eotf.SDR, (
+            assert baseline.eotf == _decklink.Eotf.SDR, (
                 f"{transport} baseline EOTF: expected SDR, got {baseline.eotf}"
             )
 
             # Phase 2: change metadata WITHOUT calling display_frame().
             # Wire should still carry the baseline snapshot.
-            output_device.set_matrix(decklink_io.Matrix.Rec2020)
-            output_device.set_eotf(decklink_io.Eotf.PQ)
+            output_device.set_matrix(_decklink.Matrix.Rec2020)
+            output_device.set_eotf(_decklink.Eotf.PQ)
             time.sleep(0.5)  # let several wire-frames flow
 
             after_setter = _capture_frame(input_device)
-            assert after_setter.matrix == decklink_io.Matrix.Rec709, (
+            assert after_setter.matrix == _decklink.Matrix.Rec709, (
                 f"{transport}: matrix changed on the wire without a "
                 f"display_frame() call — expected sticky Rec709, "
                 f"got {after_setter.matrix}. The snapshot semantics "
                 f"described in the README do not hold on this transport."
             )
-            assert after_setter.eotf == decklink_io.Eotf.SDR, (
+            assert after_setter.eotf == _decklink.Eotf.SDR, (
                 f"{transport}: EOTF changed on the wire without a "
                 f"display_frame() call — expected sticky SDR, "
                 f"got {after_setter.eotf}."
@@ -390,12 +390,12 @@ def test_metadata_snapshot_persists_until_display_frame(decklink_devices):
             time.sleep(0.5)
 
             after_push = _capture_frame(input_device)
-            assert after_push.matrix == decklink_io.Matrix.Rec2020, (
+            assert after_push.matrix == _decklink.Matrix.Rec2020, (
                 f"{transport}: matrix did not update on the wire after "
                 f"display_frame() — expected Rec2020, "
                 f"got {after_push.matrix}."
             )
-            assert after_push.eotf == decklink_io.Eotf.PQ, (
+            assert after_push.eotf == _decklink.Eotf.PQ, (
                 f"{transport}: EOTF did not update on the wire after "
                 f"display_frame() — expected PQ, got {after_push.eotf}."
             )

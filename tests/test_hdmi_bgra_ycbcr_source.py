@@ -6,7 +6,7 @@ Requires an HDMI cable from output to input on the same DeckLink device
 
 Outputs a 75% colour-bars pattern as `YUV10` over HDMI with explicit matrix
 metadata (Rec.709 and Rec.2020 cases) and captures it back as `BGRA` via
-the high-level `BlackmagicInput` wrapper. The SDK's hardware Y'CbCr → RGB
+the high-level `VideoInput` wrapper. The SDK's hardware Y'CbCr → RGB
 conversion is expected to:
 
 1. Honour the matrix metadata signalled in the output frame (verified
@@ -29,16 +29,16 @@ mode (see README HDMI Input Notes about mid-stream protocol switches).
 import sys
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
-from blackmagic_io import BlackmagicInput, PixelFormat, create_test_pattern
+from antler_io import VideoInput, PixelFormat, create_test_pattern
 
 pytestmark = [pytest.mark.hardware, pytest.mark.hdmi, pytest.mark.loopback]
 
 from _device_config import OUTPUT_DEVICE_INDEX, INPUT_DEVICE_INDEX
 from _ycbcr_reference import away_from_horizontal_edges
-DISPLAY_MODE = decklink_io.DisplayMode.HD1080p25
+DISPLAY_MODE = _decklink.DisplayMode.HD1080p25
 
 # Matrix conversion + 8-bit quantisation; bar interiors are typically within ±1.
 PIXEL_TOLERANCE = 3
@@ -52,7 +52,7 @@ def _build_yuv10_frame(settings, matrix):
     rgb_pattern = create_test_pattern(
         settings.width, settings.height, pattern="bars"
     ) * 0.75
-    frame_data = decklink_io.rgb_float_to_yuv10(
+    frame_data = _decklink.rgb_float_to_yuv10(
         rgb_pattern, settings.width, settings.height,
         matrix=matrix,
         output_narrow_range=True,
@@ -66,23 +66,23 @@ def _build_yuv10_frame(settings, matrix):
 @pytest.mark.parametrize(
     "matrix, name",
     [
-        (decklink_io.Matrix.Rec709, "Rec709"),
-        (decklink_io.Matrix.Rec2020, "Rec2020"),
+        (_decklink.Matrix.Rec709, "Rec709"),
+        (_decklink.Matrix.Rec2020, "Rec2020"),
     ],
 )
 def test_bgra_from_ycbcr_source(matrix, name):
     """Output narrow-range YUV10 (Rec.709 / Rec.2020), capture as BGRA."""
-    output_device = decklink_io.DeckLinkOutput()
+    output_device = _decklink.DeckLinkOutput()
     assert output_device.initialize(OUTPUT_DEVICE_INDEX), \
         "Failed to initialize output device"
 
     try:
         # Signal matrix metadata explicitly; SDR EOTF.
         output_device.set_matrix(matrix)
-        output_device.set_eotf(decklink_io.Eotf.SDR)
+        output_device.set_eotf(_decklink.Eotf.SDR)
 
         settings = output_device.get_video_settings(DISPLAY_MODE)
-        settings.format = decklink_io.PixelFormat.YUV10
+        settings.format = _decklink.PixelFormat.YUV10
         assert output_device.setup_output(settings), \
             "Failed to setup YUV10 output"
 
@@ -94,12 +94,12 @@ def test_bgra_from_ycbcr_source(matrix, name):
 
         time.sleep(0.5)
 
-        with BlackmagicInput() as input_device:
+        with VideoInput() as input_device:
             assert input_device.initialize(
                 INPUT_DEVICE_INDEX,
-                input_connection=decklink_io.InputConnection.HDMI,
+                input_connection=_decklink.InputConnection.HDMI,
                 pixel_format=PixelFormat.BGRA,
-            ), "Failed to initialise BlackmagicInput on HDMI with BGRA"
+            ), "Failed to initialise VideoInput on HDMI with BGRA"
 
             captured = input_device.capture_frame_as_uint8()
             assert captured is not None, \

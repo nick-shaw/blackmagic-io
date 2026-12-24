@@ -10,7 +10,7 @@ import time
 import numpy as np
 import pytest
 
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 
 
 pytestmark = pytest.mark.hardware
@@ -28,7 +28,7 @@ TEST_MODES = [
 
 @pytest.fixture(scope="module")
 def output_device():
-    out = BlackmagicOutput()
+    out = VideoOutput()
     assert out.initialize(device_index=0), "Failed to initialise DeckLink device"
     yield out
     out.cleanup()

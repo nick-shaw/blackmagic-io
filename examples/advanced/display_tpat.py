@@ -16,8 +16,8 @@ import json
 import sys
 import numpy as np
 
-import blackmagic_io as bmio
-from blackmagic_io import BlackmagicOutput, DisplayMode, PixelFormat
+import antler_io as aio
+from antler_io import VideoOutput, DisplayMode, PixelFormat
 from tpat.tpat import render_tpat
 
 # Supported display modes. Edit this list to add others, or aliases.
@@ -47,14 +47,14 @@ PIXEL_FORMATS = {
 }
 
 MATRICES = {
-    'rec709': bmio.Matrix.Rec709,
-    'rec2020': bmio.Matrix.Rec2020,
+    'rec709': aio.Matrix.Rec709,
+    'rec2020': aio.Matrix.Rec2020,
 }
 
 EOTFS = {
-    'sdr': bmio.Eotf.SDR,
-    'hlg': bmio.Eotf.HLG,
-    'pq': bmio.Eotf.PQ,
+    'sdr': aio.Eotf.SDR,
+    'hlg': aio.Eotf.HLG,
+    'pq': aio.Eotf.PQ,
 }
 
 
@@ -153,7 +153,7 @@ def main():
             # respectively) — no precision loss beyond the bit-depth downsample.
             image = (image >> 8).astype(np.uint8)
 
-        with BlackmagicOutput() as output:
+        with VideoOutput() as output:
 
             display_mode = DISPLAY_MODES[args.display_mode]
 
@@ -164,7 +164,7 @@ def main():
             else:
                 matrix_str = 'rec709'
 
-            matrix = MATRICES.get(matrix_str, bmio.Matrix.Rec709)
+            matrix = MATRICES.get(matrix_str, aio.Matrix.Rec709)
 
             if args.e is not None:
                 eotf_str = str(args.e).lower()
@@ -173,7 +173,7 @@ def main():
             else:
                 eotf_str = 'sdr'
 
-            eotf_value = EOTFS.get(eotf_str, bmio.Eotf.SDR)
+            eotf_value = EOTFS.get(eotf_str, aio.Eotf.SDR)
             eotf = {'eotf': eotf_value}
 
             output_narrow_range_arg = (

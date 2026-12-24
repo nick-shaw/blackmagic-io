@@ -21,12 +21,12 @@ requested combination.
 
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
 
-from blackmagic_io import (
-    BlackmagicInput, BlackmagicOutput,
+from antler_io import (
+    VideoInput, VideoOutput,
     DisplayMode, Matrix, PixelFormat, create_test_pattern,
 )
 
@@ -47,7 +47,7 @@ CASES = [
 
 @pytest.fixture(scope="module")
 def output_device():
-    out = BlackmagicOutput()
+    out = VideoOutput()
     assert out.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
     yield out
     out.cleanup()
@@ -83,10 +83,10 @@ def test_yuv_matrix_loopback(
 
     time.sleep(0.5)  # SDI signal lock
 
-    with BlackmagicInput() as input_device:
+    with VideoInput() as input_device:
         assert input_device.initialize(
             INPUT_DEVICE_INDEX,
-            input_connection=decklink_io.InputConnection.SDI,
+            input_connection=_decklink.InputConnection.SDI,
         ), f"Failed to initialise SDI input for {label}"
 
         result = input_device.capture_frame_with_metadata(timeout_ms=CAPTURE_TIMEOUT_MS)

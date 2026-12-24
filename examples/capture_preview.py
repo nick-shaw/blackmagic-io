@@ -11,7 +11,7 @@ import time
 import json
 from pathlib import Path
 import imageio.v3 as iio
-from blackmagic_io import BlackmagicInput, InputConnection, PixelFormat
+from antler_io import VideoInput, InputConnection, PixelFormat
 
 def capture_high_quality_frame(input_device, narrow_range=False):
     """
@@ -21,7 +21,7 @@ def capture_high_quality_frame(input_device, narrow_range=False):
     saves it, then returns control to caller.
 
     Args:
-        input_device: BlackmagicInput instance
+        input_device: VideoInput instance
         narrow_range: If True, output narrow range (64-940 scaled to 16-bit)
                      If False, output full range (0-1023 scaled to 16-bit)
     """
@@ -98,7 +98,7 @@ def simple_preview(device_index=0, scale=1.0, input_connection=None):
         input_connection: Optional InputConnection (e.g. InputConnection.SDI,
             InputConnection.HDMI). If None, uses the device's current/default input.
     """
-    with BlackmagicInput() as input_device:
+    with VideoInput() as input_device:
         if not input_device.initialize(device_index,
                                        input_connection=input_connection,
                                        pixel_format=PixelFormat.BGRA):

@@ -9,11 +9,11 @@ set_static_metadata() setters separately.
 
 import numpy as np
 
-import blackmagic_io as bmio
+import antler_io as aio
 
 def main():
     # Create output instance
-    output = bmio.BlackmagicOutput()
+    output = aio.VideoOutput()
 
     # Initialize device
     if not output.initialize(device_index=0):
@@ -35,9 +35,9 @@ def main():
     # pixel_format defaults to YUV10 for float32 data
     success = output.display_static_frame(
         frame,
-        bmio.DisplayMode.HD1080p25,
-        matrix=bmio.Matrix.Rec2020,           # Use Rec.2020 matrix for conversion
-        hdr_metadata={'eotf': bmio.Eotf.PQ}   # HDR PQ with default metadata
+        aio.DisplayMode.HD1080p25,
+        matrix=aio.Matrix.Rec2020,           # Use Rec.2020 matrix for conversion
+        hdr_metadata={'eotf': aio.Eotf.PQ}   # HDR PQ with default metadata
     )
 
     if success:
@@ -58,7 +58,7 @@ def main():
 
 def example_with_static_metadata():
     """Example providing explicit HDR Static Metadata values"""
-    output = bmio.BlackmagicOutput()
+    output = aio.VideoOutput()
 
     if not output.initialize(device_index=0):
         print("Failed to initialize DeckLink device")
@@ -69,7 +69,7 @@ def example_with_static_metadata():
     frame = np.ones((height, width, 3), dtype=np.float32) * 0.5
 
     # Build HDR Static Metadata (per SMPTE ST 2086 / CEA-861.3 Type 1)
-    static_metadata = bmio.HdrStaticMetadata()
+    static_metadata = aio.HdrStaticMetadata()
     static_metadata.display_primaries_red_x = 0.68
     static_metadata.display_primaries_red_y = 0.32
     static_metadata.display_primaries_green_x = 0.265
@@ -87,10 +87,10 @@ def example_with_static_metadata():
     # pixel_format defaults to YUV10 for float32 data
     success = output.display_static_frame(
         frame,
-        bmio.DisplayMode.HD1080p25,
-        matrix=bmio.Matrix.Rec2020,
+        aio.DisplayMode.HD1080p25,
+        matrix=aio.Matrix.Rec2020,
         hdr_metadata={
-            'eotf': bmio.Eotf.PQ,
+            'eotf': aio.Eotf.PQ,
             'static_metadata': static_metadata
         }
     )

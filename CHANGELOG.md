@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+- **Renamed from `blackmagic-io` to `antler-io`** ("Antler IO for Blackmagic Design DeckLink"), to comply with Blackmagic Design's SDK trademark terms. Rename mapping:
+  - PyPI package: `blackmagic-io` → `antler-io`
+  - Python import: `import blackmagic_io` → `import antler_io`
+  - High-level classes: `BlackmagicOutput` → `VideoOutput`, `BlackmagicInput` → `VideoInput`
+  - Compiled extension: top-level `decklink_io` → `antler_io._decklink`, the package's DeckLink backend. Low-level names already re-exported from the package (`DeckLinkOutput`, `DeckLinkInput`, `HdrStaticMetadata`, the conversion functions, …) are unchanged.
+  - GitHub repository: `nick-shaw/blackmagic-io` → `nick-shaw/antler-io`
+- Low-level class names `DeckLinkOutput` / `DeckLinkInput` and all other APIs are otherwise unchanged. The README gains a migration table and a trademark notice.
+
 ### Added
-- `examples` optional-dependency extra: `pip install "blackmagic-io[examples]"` (or `pip install -e ".[examples]"` from a clone) installs the third-party packages the example scripts use (opencv-python, imageio, tifffile, pillow, jsonschema). A plain `pip install blackmagic-io` does not pull them in.
-- `BMIO_OUTPUT_DEVICE` / `BMIO_INPUT_DEVICE` environment variables to select the output and input DeckLink device indices for the hardware loopback tests. Both default to 0 (a single duplex device); set them to run on a two-device rig — separate output-only and input-only devices. Documented in the README's "Running the Tests" section.
+- `examples` optional-dependency extra: `pip install "antler-io[examples]"` (or `pip install -e ".[examples]"` from a clone) installs the third-party packages the example scripts use (opencv-python, imageio, tifffile, pillow, jsonschema). A plain `pip install antler-io` does not pull them in.
+- `ANTLER_IO_OUTPUT_DEVICE` / `ANTLER_IO_INPUT_DEVICE` environment variables to select the output and input DeckLink device indices for the hardware loopback tests. Both default to 0 (a single duplex device); set them to run on a two-device rig — separate output-only and input-only devices. Documented in the README's "Running the Tests" section.
 - README: a known-issue note that some older Blackmagic Desktop Video versions mis-order SMPTE ST 2086 display primaries over SDI (value-dependent; resolved in current Desktop Video), plus a clarification that the vendored SDK version is a build-time constraint only — the resulting build runs against current Desktop Video runtime drivers.
 - README "Running the Tests": a device-capability note — loopback tests assume the capture device matches the output in bit depth, range, and metadata support; capability-limited inputs (e.g. a preview-grade 8-bit HDMI input that clamps to 1–254, or an input that doesn't surface HDR static metadata) fail the corresponding tests by design, not a library defect.
 - `tests/test_hdr_metadata_loopback.py`: a PQ + Rec.2020 + P3-D65 mastering-display case (the dominant real-world HDR10 combination), and a frame-settling capture helper that flushes transitional frames so a mid-suite colorspace/EOTF change no longer races the capture.
@@ -20,7 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Capture conversion of YUV8 / YUV10 to R'G'B' now interpolates chroma linearly between co-sited samples instead of repeating each sample for both pixels of its pair. Capturing and re-outputting with `ChromaFilter.Point` or `ChromaFilter.LeGall53` now returns the same Y'CbCr code values.
 - The nine Y'CbCr ↔ R'G'B' conversion functions now share one implementation per direction (internal; no change to luma or range handling).
 - Y'CbCr loopback tests now compare the capture against the sent frame decoded in software, so they require the loopback to reproduce every code value instead of allowing chroma error at bar edges. `test_hdmi_bgra_ycbcr_source.py`, where the SDK reconstructs the chroma, compares only pixels away from bar edges.
-
 - CI now installs `colour-science`, so the non-hardware `tests/test_colour_science_parity.py` runs on every push; it was previously skipped in CI. `colour-science` is also added to the `dev` dependency group (test-only; not a package dependency).
 - Documented that capture returns the next frame to arrive after the call, discarding any frame that arrived while the caller was busy. Capture also discards a waiting frame when it restarts or the input format changes (defensive; no observable change).
 

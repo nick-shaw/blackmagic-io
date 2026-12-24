@@ -1,7 +1,7 @@
 """
-Blackmagic DeckLink I/O Library
+Antler IO for Blackmagic Design DeckLink
 
-A Python library for video I/O with Blackmagic DeckLink devices.
+A Python library for video I/O with Blackmagic Design DeckLink devices.
 Supports video output and input, with automatic format conversion.
 """
 
@@ -9,9 +9,9 @@ from enum import Enum
 
 import numpy as np
 
-from .blackmagic_io import (
-    BlackmagicOutput,
-    BlackmagicInput,
+from .antler_io import (
+    VideoOutput,
+    VideoInput,
     DisplayMode,
     PixelFormat,
     Matrix,
@@ -22,14 +22,14 @@ from .blackmagic_io import (
 
 # Import InputConnection from low-level API
 try:
-    from decklink_io import InputConnection
+    from ._decklink import InputConnection
 except ImportError:
     InputConnection = None
 
 # Re-export low-level API for advanced use
 try:
-    import decklink_io
-    from decklink_io import (
+    from . import _decklink
+    from ._decklink import (
         DeckLinkOutput,
         DeckLinkInput,
         VideoSettings,
@@ -43,7 +43,7 @@ try:
         get_device_capabilities,
     )
     # Import C++ conversion functions with underscore prefix
-    from decklink_io import (
+    from ._decklink import (
         # Packing (RGB -> format)
         rgb_to_bgra as _rgb_to_bgra,
         rgb_uint8_to_yuv8 as _rgb_uint8_to_yuv8,
@@ -72,7 +72,7 @@ try:
     )
 
     def _unwrap_enum(value):
-        """Accept either a wrapper enum (Matrix, ChromaFilter) or its raw decklink_io counterpart."""
+        """Accept either a wrapper enum (Matrix, ChromaFilter) or its raw _decklink counterpart."""
         if isinstance(value, Enum):
             return value.value
         return value
@@ -535,13 +535,13 @@ except ImportError:
     # C++ extension not built yet
     pass
 
-__version__ = "0.18.0b2"
+__version__ = "0.19.0b0"
 __author__ = "Nick Shaw"
 
 __all__ = [
     # High-level API
-    "BlackmagicOutput",
-    "BlackmagicInput",
+    "VideoOutput",
+    "VideoInput",
     "DisplayMode",
     "PixelFormat",
     "Matrix",

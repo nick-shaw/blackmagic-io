@@ -15,12 +15,12 @@ pixel format on the capture side (e.g. RGB12 may come back as RGB10);
 
 import time
 
-import decklink_io
+from antler_io import _decklink
 import numpy as np
 import pytest
 
-from blackmagic_io import (
-    BlackmagicInput, BlackmagicOutput,
+from antler_io import (
+    VideoInput, VideoOutput,
     DisplayMode, Matrix, PixelFormat, create_test_pattern,
 )
 
@@ -45,7 +45,7 @@ CASES = [
 
 @pytest.fixture(scope="module")
 def output_device():
-    out = BlackmagicOutput()
+    out = VideoOutput()
     assert out.initialize(OUTPUT_DEVICE_INDEX), "Failed to initialise output device"
     yield out
     out.cleanup()
@@ -76,10 +76,10 @@ def test_hdmi_loopback(output_device, label, pixel_format, mean_tol, max_tol):
 
     time.sleep(0.5)  # HDMI signal lock
 
-    with BlackmagicInput() as input_device:
+    with VideoInput() as input_device:
         assert input_device.initialize(
             INPUT_DEVICE_INDEX,
-            input_connection=decklink_io.InputConnection.HDMI,
+            input_connection=_decklink.InputConnection.HDMI,
         ), f"Failed to initialise HDMI input for {label}"
 
         # The display calls above output narrow-range on the wire

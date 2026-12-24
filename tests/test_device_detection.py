@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Device Detection Test for Blackmagic DeckLink Python Output Library
+Device Detection Test for Antler IO
 Tests device enumeration and detection functionality.
 """
 
 import sys
 import numpy as np
 import pytest
-from blackmagic_io import BlackmagicOutput, create_test_pattern
-import decklink_io
+from antler_io import VideoOutput, create_test_pattern
+from antler_io import _decklink
 
 pytestmark = pytest.mark.hardware
 
@@ -17,7 +17,7 @@ def test_device_enumeration():
     """Test device enumeration"""
     print("Testing device enumeration...")
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     devices = output.get_available_devices()
 
     print(f"Found {len(devices)} DeckLink devices:")
@@ -34,7 +34,7 @@ def test_display_modes(max_modes=5):
     """
     print("\nTesting available display modes...")
 
-    output = BlackmagicOutput()
+    output = VideoOutput()
     devices = output.get_available_devices()
 
     if not devices:
@@ -45,7 +45,7 @@ def test_display_modes(max_modes=5):
         print(f"\n  Device [{device_idx}]: {device_name}")
 
         # Initialize this device
-        test_output = BlackmagicOutput()
+        test_output = VideoOutput()
         if not test_output.initialize(device_idx):
             print(f"    Could not initialize device")
             continue
@@ -103,7 +103,7 @@ def test_initialization_without_hardware():
     print("\nTesting initialization without hardware...")
 
     # Use low-level API for setup testing without displaying
-    output = decklink_io.DeckLinkOutput()
+    output = _decklink.DeckLinkOutput()
     success = output.initialize(0)
 
     if not success:
@@ -113,8 +113,8 @@ def test_initialization_without_hardware():
 
         # Test setup without actually starting output
         try:
-            settings = output.get_video_settings(decklink_io.DisplayMode.HD1080p25)
-            settings.format = decklink_io.PixelFormat.YUV10
+            settings = output.get_video_settings(_decklink.DisplayMode.HD1080p25)
+            settings.format = _decklink.PixelFormat.YUV10
             settings_success = output.setup_output(settings)
             if settings_success:
                 print("  Setup succeeded!")
@@ -142,7 +142,7 @@ def main():
                 print("  all: Show all supported display modes")
                 sys.exit(1)
 
-    print("Blackmagic DeckLink Python Output Library - Device Detection Tests")
+    print("Antler IO - Device Detection Tests")
     print("=" * 70)
 
     try:
