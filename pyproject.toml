@@ -79,6 +79,7 @@ wheel.packages = ["src/blackmagic_io"]
 dev = [
     "black>=23.3.0",
     "cibuildwheel>=2.13.1",
+    "colour-science",
     "mypy>=1.4.1",
     "pytest>=7.4.4",
 ]

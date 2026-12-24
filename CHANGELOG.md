@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The nine Y'CbCr ↔ R'G'B' conversion functions now share one implementation per direction (internal; no change to luma or range handling).
 - Y'CbCr loopback tests now compare the capture against the sent frame decoded in software, so they require the loopback to reproduce every code value instead of allowing chroma error at bar edges. `test_hdmi_bgra_ycbcr_source.py`, where the SDK reconstructs the chroma, compares only pixels away from bar edges.
 
+- CI now installs `colour-science`, so the non-hardware `tests/test_colour_science_parity.py` runs on every push; it was previously skipped in CI. `colour-science` is also added to the `dev` dependency group (test-only; not a package dependency).
 - Documented that capture returns the next frame to arrive after the call, discarding any frame that arrived while the caller was busy. Capture also discards a waiting frame when it restarts or the input format changes (defensive; no observable change).
 
 ### Fixed

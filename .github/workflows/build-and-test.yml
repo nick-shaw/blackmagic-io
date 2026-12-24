@@ -51,7 +51,7 @@ jobs:
 
       - name: Run non-hardware tests
         run: |
-          pip install pytest
+          pip install pytest colour-science
           pytest tests/ -m "not hardware" -v
 
       - name: Upload build artifacts

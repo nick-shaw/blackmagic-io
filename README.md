@@ -1834,6 +1834,8 @@ pytest tests/ -m "hardware and not loopback"  # detection / enumeration / initia
 
 The non-hardware tests run anywhere — they exercise the C++ conversion functions, byte ordering, range helpers, and similar pure-software paths. CI runs these on every push across macOS, Linux, and Windows.
 
+`tests/test_colour_science_parity.py` cross-checks the R'G'B' ↔ Y'CbCr conversions against [Colour Science for Python](https://www.colour-science.org/), and is skipped if that package isn't installed. It is part of the `dev` dependency group, so `pip install --group dev` (pip 25.1 or later) or `uv sync` installs it along with pytest; otherwise install it with `pip install colour-science`. It is a test-only dependency — `pip install blackmagic-io` does not install it.
+
 The hardware loopback tests need **simultaneous playback and capture**, so they require (with Blackmagic Desktop Video installed) either:
 
 - A single **full-duplex** DeckLink device — one that can play back and capture at the same time; or
