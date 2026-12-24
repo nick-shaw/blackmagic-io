@@ -112,6 +112,11 @@ DeckLinkInput::~DeckLinkInput()
 
 bool DeckLinkInput::initialize(int deviceIndex, InputConnection* inputConnection)
 {
+    if (deviceIndex < 0) {
+        std::cerr << "Invalid DeckLink device index " << deviceIndex << std::endl;
+        return false;
+    }
+
     IDeckLinkIterator* deckLinkIterator = DeckLink::CreateDeckLinkIteratorInstance();
     if (!deckLinkIterator) {
         std::cerr << "Could not create DeckLink iterator" << std::endl;
